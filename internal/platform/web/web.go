@@ -179,8 +179,9 @@ type surface struct {
 	pointerLock      webPointerLock
 	press            press
 	touch            fingers
-	covers           covers // the modals and what they cover (focus.go)
-	retab            bool   // a batch disabled or enabled a view, or moved one into or out of a disabled one
+	mouseDrag        *mouseDrag // the mouse's touch that may drag a scroll view (mouseastouch.go)
+	covers           covers     // the modals and what they cover (focus.go)
+	retab            bool       // a batch disabled or enabled a view, or moved one into or out of a disabled one
 	history          history
 	pageHead         pageHeadState
 	screen           browserScreen
@@ -1984,6 +1985,9 @@ func (s *surface) mount(b *driver.MountBatch) {
 		case driver.ItemAppearance:
 			s.setAppearance(it.Appearance)
 			continue
+		case driver.ItemMouseAsTouch:
+			setMouseAsTouch(it.On)
+			continue
 		case driver.ItemDirection:
 			s.rtl, s.language = it.RTL, it.Language
 			continue
@@ -3288,7 +3292,7 @@ func (s *surface) setEvents(v *view, m driver.EventMask) {
 		// Touches never hover; a pen over a tablet does, as the mouse.
 		for name, kind := range map[string]driver.EventKind{"pointerenter": driver.EventMouseEnter, "pointerleave": driver.EventMouseLeave} {
 			v.listeners.on(v.el, name, func(e js.Value) {
-				if hovers(e) {
+				if hovers(e) && hoversMouse(e) {
 					s.send(v, s.mouseEvent(v, kind, e))
 				}
 			})
@@ -3299,7 +3303,7 @@ func (s *surface) setEvents(v *view, m driver.EventMask) {
 	if !v.moves && m.Has(driver.EventMouseMove) {
 		v.moves = true
 		v.listeners.on(v.el, "pointermove", func(e js.Value) {
-			if hovers(e) && v.events.Has(driver.EventMouseMove) {
+			if hovers(e) && hoversMouse(e) && v.events.Has(driver.EventMouseMove) {
 				s.send(v, s.mouseEvent(v, driver.EventMouseMove, e))
 			}
 		})
@@ -4129,6 +4133,7 @@ func (s *surface) listen() {
 	s.listenModifiers(ls)
 	s.listenGestures(ls)
 	s.listenTouches(ls)
+	s.listenMouseTouch(ls)
 	s.listenFocus(ls)
 	s.listenFiles(ls)
 	s.listenViewDrags(ls)
