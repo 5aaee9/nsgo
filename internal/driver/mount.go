@@ -523,6 +523,8 @@ const (
 	ItemFocusStart
 	// ItemSaveVideo is ItemSaveFile targeting the video library on Android's pipe.
 	ItemSaveVideo
+	// ItemMouseAsTouch makes the mouse's primary button a touchscreen's finger in every window while On, for debugging touch input on a desktop: its presses, drags and releases go where a touchscreen's would, so a drag scrolls the scroll views under it, and the mouse hovers nothing. The other buttons, the wheel and touchpads stay as they are. Sent only where Environment.CanUseMouseAsTouch is set.
+	ItemMouseAsTouch
 )
 
 // EditAction is an editing action of an input's edit menus (ItemEditMenu, EventEditAction, ItemEditCommand), and a bitmask of them, such as the actions an input's EventContextMenu reports it can take.
@@ -736,7 +738,7 @@ type MountItem struct {
 	BackTaken        bool          // ItemHistory
 	HeldKeys         bool          // ItemKeymap
 	HeldMouseButtons bool          // ItemKeymap
-	On               bool          // ItemInputValue, ItemInsertText, ItemDock, ItemSetLaunchAtLogin, ItemCheckForUpdates, ItemOpenDirectory, ItemReleaseDirectory
+	On               bool          // ItemInputValue, ItemInsertText, ItemDock, ItemSetLaunchAtLogin, ItemCheckForUpdates, ItemOpenDirectory, ItemReleaseDirectory, ItemWatchPointer, ItemMouseAsTouch
 	Primary          bool          // ItemSetClipboard, ItemReadClipboard
 }
 
