@@ -786,6 +786,8 @@ type window struct {
 	droppingCapture bool
 	// focusStart is the view Tab goes on after while nothing has the focus, once the view that had it is gone, and focusStartIn the view that place is in (driver.ItemFocusStart).
 	focusStart, focusStartIn driver.NodeID
+	// mouseTouch is the mouse's primary button held as a touch's finger (mouseastouch.go).
+	mouseTouch bool
 	// treeOrders are the children's ids in the tree's order of the views whose children stack in another (driver.ItemTreeOrder), kept off view, which most never need.
 	treeOrders map[*view][]driver.NodeID
 	// uia are the UI Automation elements made for the views (uia.go).
@@ -2152,6 +2154,9 @@ func (w *window) apply(b *driver.MountBatch) {
 		case driver.ItemWatchPointer:
 			w.setPointerWatch(it.On)
 			continue
+		case driver.ItemMouseAsTouch:
+			setMouseAsTouch(it.On)
+			continue
 		case driver.ItemLaunchAtLogin, driver.ItemSetLaunchAtLogin:
 			w.launchAtLoginItem(it)
 			continue
@@ -3212,7 +3217,7 @@ func (v *view) bar() scrollbar.Bar {
 // hoverBars shows the bars of the scroll views and multiline inputs under at, the pointer.
 func (w *window) hoverBars(at driver.Point) {
 	var under []*view
-	if root := w.view(w.root); root != nil {
+	if root := w.view(w.root); root != nil && hoversMouse() {
 		under = scrollsAt(root, at, nil)
 		if v := pick(root, at); v != nil && v.field != nil && v.field.multiline() {
 			under = append(under, v)
@@ -3331,7 +3336,7 @@ func viewsAt(v *view, p driver.Point, match func(*view) bool, out []*view) ([]*v
 // follow hovers, as NSH's views hear it from the system.
 func (w *window) hoverViews() {
 	var under []driver.NodeID
-	if root := w.view(w.root); root != nil && w.pointerIn {
+	if root := w.view(w.root); root != nil && w.pointerIn && hoversMouse() {
 		views, _ := viewsAt(root, w.pointer, func(v *view) bool { return hover.Follows(v.events) }, nil)
 		for _, v := range views {
 			under = append(under, v.id)
@@ -3401,6 +3406,9 @@ func (w *window) reportMouseMove() {
 	// The samples belong to the move that brought them: a modifier key's resent move has none.
 	samples := w.deviceSamples
 	w.deviceSamples = nil
+	if !hoversMouse() {
+		return
+	}
 	root := w.view(w.root)
 	under, _ := viewsAt(root, w.pointer, func(v *view) bool { return v.events.Has(driver.EventMouseMove) }, nil)
 	if len(under) == 0 {
@@ -4020,20 +4028,25 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		}
 		if message == wmLButtonDown {
 			w.pressFrom = nil
-			// A finger scrolls the content instead.
-			if !touchMouse() && w.pressBar(at) {
+			// A finger scrolls the content instead, as does the primary button as a touch.
+			if !touchMouse() && !mouseAsTouch && w.pressBar(at) {
+				w.pressOutside(int32(x), int32(y))
+				return 0
+			}
+			// The primary button as a touch is a touch's finger, which a scroll view may take at once (mouseastouch.go).
+			if w.mouseTouchDown(at) {
 				w.pressOutside(int32(x), int32(y))
 				return 0
 			}
 		}
-		if message == wmLButtonDown && !touchMouse() {
+		if message == wmLButtonDown && !w.touchMouseMessage() {
 			// A touchscreen's fingers are reported by their pointers (touch.go).
 			w.touch(w.fingers.Down(w.listensTouches(), at))
 		}
 		w.pressOutside(int32(x), int32(y))
 		if message == wmLButtonDown {
 			clicks := w.countClicks(lParam)
-			if !touchMouse() {
+			if !w.touchMouseMessage() {
 				w.mouseButtonDown(driver.MouseButtonLeft, at, uint32(clicks))
 			}
 			w.down = driver.Event{Modifiers: modifiers(), Count: uint32(clicks), Pointer: mousePointerKind()}
@@ -4050,7 +4063,7 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			}
 			w.pressDown(at)
 			w.pressFrom = w.pressTarget(at)
-			w.panDown(at, mousePointerKind())
+			w.panDown(at, w.pointerKind())
 		}
 	case wmRButtonUp:
 		w.held = wParam & 0xffff
@@ -4117,6 +4130,9 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		at := w.point(int32(x), int32(y))
 		w.aux.Move(at)
 		w.touch(w.fingers.Move(at))
+		if w.mouseTouchMove(at) {
+			return 0
+		}
 		if w.barDrag != nil {
 			w.dragBar(at)
 			return 0
@@ -4140,8 +4156,16 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		w.held = wParam & 0xffff
 		x, y := int16(lParam&0xffff), int16(lParam>>16&0xffff)
 		at := w.point(int32(x), int32(y))
-		w.mouseButtonUp(driver.MouseButtonLeft, at)
+		if _, held := w.mouseHeld[driver.MouseButtonLeft]; !w.mouseTouch || held {
+			w.mouseButtonUp(driver.MouseButtonLeft, at)
+		}
 		w.touch(w.fingers.Up(at))
+		if w.mouseTouchUp(at) {
+			// A scroll view had the touch: the release presses nothing.
+			w.pressCancel()
+			w.panLost()
+			return 0
+		}
 		if w.fieldUp(at) || w.selectUp() {
 			return 0
 		}
@@ -4195,6 +4219,9 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			w.panLost()
 			w.pressCancel()
 			w.touch(w.fingers.Cancel(w.pointer))
+			if w.mouseTouch {
+				w.endMouseTouch(true, w.pointer)
+			}
 		}
 		return 0
 	case wmGesture:
