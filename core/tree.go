@@ -527,6 +527,7 @@ type nodeExtra struct {
 	icon         *iconNode
 	web          *webNode
 	video        *videoNode
+	videoStream  *videoStreamNode
 	native       *nativeNode
 	// accessory is an InputAccessoryView's: a layout root as wide as the
 	// surface that no view holds.
@@ -4258,6 +4259,9 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		return
 	}
 	if n.video != nil && t.dispatchVideo(n, ev) {
+		return
+	}
+	if n.videoStream != nil && t.dispatchVideoStream(n, ev) {
 		return
 	}
 	if n.native != nil && t.dispatchNative(n, ev) {

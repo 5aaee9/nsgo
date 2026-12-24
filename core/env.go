@@ -39,6 +39,7 @@ type Env struct {
 	audio, speak, gamepads                         *Signal[bool]
 	gpu                                            *Signal[bool]
 	canvasShaders                                  *Signal[bool]
+	videoStream                                    *Signal[bool]
 	audioSchedule                                  *Signal[bool]
 	hapticPatterns                                 *Signal[bool]
 	clipboardItems                                 *Signal[bool]
@@ -214,6 +215,7 @@ func newEnv(cx *Scope, app *Env) *Env {
 		gamepads:                  f(),
 		gpu:                       f(),
 		canvasShaders:             f(),
+		videoStream:               f(),
 		camera:                    f(),
 		scanCode:                  f(),
 		cameraPreview:             f(),
@@ -472,6 +474,7 @@ func (e *Env) set(v Environment) {
 	e.idiom.Set(v.Idiom)
 	e.reported.Set(pointerOf(v))
 	e.canMouseAsTouch.Set(v.CanUseMouseAsTouch)
+	e.videoStream.Set(v.VideoStream)
 	e.lifecycle.Set(v.Lifecycle)
 	if !e.focusReported {
 		e.windowFocused.Set(v.Lifecycle == LifecycleActive)
@@ -707,6 +710,10 @@ func (e *Env) SupportsGPU() bool {
 	e.resolve(driver.EnvLazyGPU)
 	return e.gpu.Get()
 }
+
+// SupportsVideoStream reports whether this target and runtime support compressed
+// hardware video streaming into a VideoStream view.
+func (e *Env) SupportsVideoStream() bool { return e.videoStream.Get() }
 
 // KeyboardHeight returns how much of the bottom the keyboard covers.
 func (e *Env) KeyboardHeight() Points { return e.keyboard.Get() }
