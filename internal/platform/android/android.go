@@ -184,6 +184,8 @@ const (
 	msgClipboardReply = 59
 	// msgSystemProxyReply answers extSystemProxy: its request ID, an error ("" for none), then the proxies' URLs in the order to try them (systemproxy.go).
 	msgSystemProxyReply = 60
+	// msgVideoStreamReport reports VideoStreamNode configure replies, packet flow-control credits, and async decoder errors (videostream.go, VideoStreamNode.java).
+	msgVideoStreamReport = 61
 )
 
 // Extended Go-to-Java message kinds, the sub-kind byte of a msgExtended message, kept in sync with Protocol.java's EXT_* constants (TestJavaExtendedKindsMatchGo). Each is extName = n, with n from 1 up: 0 is never a kind, so a msgExtended message whose sub-kind was left out is refused rather than read as one.
@@ -246,6 +248,8 @@ const (
 	extDecoders = 32
 	// extSystemProxy asks the runtime's ProxySelector (SystemProxy.java) for the proxies of a URL for package systemproxy: request ID and URL, answered by msgSystemProxyReply (systemproxy.go).
 	extSystemProxy = 33
+	// extVideoStream sends off-commit compressed video stream commands and packets to VideoStreamNode.java (videostream.go), answered by msgVideoStreamReport.
+	extVideoStream = 34
 	// extDownload carries a process-wide background download command as JSON, which NsgoEngine hands to BackgroundDownloadService.
 	extDownload = 5
 	// extGPUFrame submits an off-commit 3D GPU frame to GpuView.java, gpu.go's encoding.
@@ -416,6 +420,8 @@ type surface struct {
 	secrets secretWaits
 	// audioOutputs are the open pull PCM output streams (audiooutput.go).
 	audioOutputs audioOutputManager
+	// videoStreams manages compressed hardware video decode sessions (videostream.go).
+	videoStreams videoStreamManager
 
 	// testReply takes the runtime's answers to a test host's steps.
 	testReply func(r *reader)
@@ -455,6 +461,12 @@ func Run(app engine.App, opts Options) {
 	updateConfig = opts.Updates
 	s := connect(opts)
 	setLiveSurface(s)
+	driver.VideoStreamHost = s
+	defer func() {
+		if driver.VideoStreamHost == s {
+			driver.VideoStreamHost = nil
+		}
+	}()
 	defer clearLiveSurface(s)
 	defer s.out.Close()
 	s.serve(app, opts, nil)
@@ -642,6 +654,7 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 				s.shortcuts.close()
 			}
 			s.closeAudioOutputs()
+			s.videoStreams.closeAll()
 			s.out.Close()
 			// No runtime is left to finish the frames it was sent.
 			s.gpuFrames.completeAll()
@@ -709,6 +722,15 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			if reply.NegotiatedFeatures&featAppShortcuts != 0 {
 				s.connectAppShortcuts()
 			}
+			s.videoStreams.init(
+				extVideoStream,
+				s.SupportsVideoStream,
+				func(body func(*writer)) error { return s.sendExtended(extVideoStream, body) },
+				func(head, body []byte) error { return s.sendParts(msgExtended, head, body) },
+				func(surfaceID uint32, viewID driver.NodeID, msg string) {
+					s.dispatchTo(surfaceID, driver.Event{Kind: driver.EventError, ID: viewID, Text: msg})
+				},
+			)
 		case msgStart:
 			size, folds := readSize(&r)
 			g := foldGeometry(size, folds)
@@ -924,6 +946,7 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			s.deviceCredentialCap.Store(sixth&capDeviceCredential != 0)
 			s.headerSearchCap.Store(sixth&capHeaderSearch != 0)
 			env.WideColor = sixth&capWideColor != 0
+			env.VideoStream = s.SupportsVideoStream()
 			env.Purchases = purchasesSupported(third, sixth)
 			s.purchasesCap.Store(env.Purchases)
 			// The bulk hello waits for the first environment, which says whether the runtime reads extended messages: one that does not keeps both sides on complete messages (errNoExtendedMessages).
@@ -1065,6 +1088,8 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			}
 		case msgPurchaseReply:
 			s.receivePurchaseReply(payload)
+		case msgVideoStreamReport:
+			s.videoStreams.handleReport(&r)
 		case msgMemoryPressure:
 			if level, ok := readMemoryPressure(&r); ok {
 				s.dispatchTo(0, driver.Event{Kind: driver.EventMemoryPressure, Index: int(level)})
@@ -3405,6 +3430,8 @@ func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, s
 			if vh := videos.Load(); vh != nil {
 				vh.writeSeek(w, it)
 			}
+		case driver.ItemVideoStream:
+			writeVideoStreamViewConfig(w, it.VideoStream())
 		case driver.ItemNative:
 			n := nativeItems[0]
 			nativeItems = nativeItems[1:]

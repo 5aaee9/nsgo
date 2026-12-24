@@ -51,7 +51,7 @@ final class Protocol {
                 throw invalidMessage("incomplete bulk fragment header");
             }
             length -= BULK_HEADER;
-            if (next != IMAGE && next != CANVAS_IMAGE && next != FONT_DATA && next != PIXEL_FRAME && next != BATCH) {
+            if (next != IMAGE && next != CANVAS_IMAGE && next != FONT_DATA && next != PIXEL_FRAME && next != BATCH && next != EXTENDED) {
                 throw invalidMessage("unexpected bulk message kind " + next);
             }
             if (size <= BULK_CHUNK || size > MAX_MESSAGE_SIZE || offset < 0 || offset > size - length) {
@@ -196,6 +196,7 @@ final class Protocol {
             case EXT_IMAGE_DECODE:
                 return true;
             case EXT_DECODERS:
+            case EXT_VIDEO_STREAM:
                 return true;
             case EXT_SYSTEM_PROXY:
                 return true;
@@ -340,6 +341,8 @@ final class Protocol {
     static final int EXT_DECODERS = 32;
     /** Asks ProxySelector (SystemProxy) for the proxies of a URL for package systemproxy: request ID and URL, answered by SYSTEM_PROXY_REPLY. */
     static final int EXT_SYSTEM_PROXY = 33;
+    /** Sends off-commit compressed video stream commands and packets to VideoStreamNode (videostream.go), answered by VIDEO_STREAM_REPORT. */
+    static final int EXT_VIDEO_STREAM = 34;
 
     // Engine protocol version handshake constants (kept in sync with handshake.go).
     static final int PROTOCOL_VERSION = 2;
@@ -403,6 +406,8 @@ final class Protocol {
     static final long FEAT_SYSTEM_PROXY = 1L << 30;
     /** Reads AudioOpen's and AudioSeek's positions and loop points in microseconds, not milliseconds (Audio.command; featAudioMicros in handshake.go). */
     static final long FEAT_AUDIO_MICROS = 1L << 31;
+    /** Mounts KIND_VIDEO_STREAM (VideoStreamNode), reads EXT_VIDEO_STREAM, and answers with VIDEO_STREAM_REPORT (featVideoStream in handshake.go). */
+    static final long FEAT_VIDEO_STREAM = 1L << 32;
     static final long SUPPORTED_FEATURES = FEAT_EXTENDED_MESSAGES | FEAT_BULK_TRANSFER | FEAT_MULTI_SURFACE
             | FEAT_GENERATION_FENCING | FEAT_PROCESS_CHANNEL | FEAT_NATIVE_CHECKPOINT | FEAT_TEXT_BATCH | FEAT_CLIPBOARD
             | FEAT_APP_SHORTCUTS | FEAT_VIDEO_FRAMES | FEAT_INSERT_TEXT | FEAT_EDIT_COMMAND | FEAT_ASSET_PACKS
@@ -410,7 +415,7 @@ final class Protocol {
             | FEAT_WORD_BREAK | FEAT_IMAGE_DECODE | FEAT_DECODERS | FEAT_CLEAR_TEXT_SELECTION | FEAT_WHEEL_ACTIVATION
             | FEAT_MASK_IMAGE | FEAT_MODAL_BACK_PREVIEW | FEAT_STYLE_SHADOW | FEAT_KEYFRAME_FILL | FEAT_SOUND_REGION
             | FEAT_GPU_FRAME_DONE | FEAT_CLIP_PATH | FEAT_GPU_BIND_GROUP_SUBRESOURCE | FEAT_SYSTEM_PROXY
-            | FEAT_AUDIO_MICROS;
+            | FEAT_AUDIO_MICROS | FEAT_VIDEO_STREAM;
 
     /** Decoded Go reply to ENGINE_HANDSHAKE (EXT_ENGINE_HANDSHAKE payload after the sub-kind byte). */
     static final class HandshakeReply {
@@ -490,6 +495,7 @@ final class Protocol {
                     case EXT_PLAY_UPDATE:
                     case EXT_DISCOVERY:
                     case EXT_GPU_FRAME:
+                    case EXT_VIDEO_STREAM:
                         return readIntAt(payload, 1);
                     default:
                         return -1;
@@ -708,6 +714,24 @@ final class Protocol {
     static final int CLIPBOARD_REPLY = 59;
     /** Answers EXT_SYSTEM_PROXY: request ID, error ("" for none), then the proxies' URLs in the order to try them (SystemProxy, systemproxy.go). */
     static final int SYSTEM_PROXY_REPLY = 60;
+    /** Reports VideoStreamNode configure replies, packet flow-control credits, and async decoder errors (VideoStreamNode, videostream.go). */
+    static final int VIDEO_STREAM_REPORT = 61;
+
+    // EXT_VIDEO_STREAM operations, VIDEO_STREAM_REPORT kinds, packet flags, and codecs (videostream.go, driver/videostream.go).
+    static final int VS_OP_CONFIGURE = 1;
+    static final int VS_OP_PACKET = 2;
+    static final int VS_OP_PRESENT = 3;
+    static final int VS_OP_FLUSH = 4;
+    static final int VS_OP_CLOSE = 5;
+    static final int VS_REP_CONFIGURED = 1;
+    static final int VS_REP_CREDIT = 2;
+    static final int VS_REP_ERROR = 3;
+    static final int VS_PACKET_KEYFRAME = 1;
+    static final int VS_CODEC_H264 = 1;
+    static final int VS_CODEC_HEVC = 2;
+    static final int VS_CODEC_VP8 = 3;
+    static final int VS_CODEC_VP9 = 4;
+    static final int VS_CODEC_AV1 = 5;
 
     // MemoryPressure levels, matching driver.MemoryPressure.
     static final int MEMORY_PRESSURE_WARNING = 1;
@@ -1007,6 +1031,7 @@ final class Protocol {
     static final int ITEM_EDIT_COMMAND = 147;
     static final int ITEM_COMMIT_COMPOSITION = 150;
     static final int ITEM_TREE_ORDER = 151;
+    static final int ITEM_VIDEO_STREAM = 158;
 
     // Bitmask carried in ITEM_EDIT_MENU, EVENT_EDIT_ACTION, ITEM_EDIT_COMMAND and an input's EVENT_CONTEXT_MENU, as driver.EditAction.
     static final int EDIT_CUT = 1;
@@ -1060,6 +1085,7 @@ final class Protocol {
     static final int KIND_NATIVE = 10;
     static final int KIND_SHADER = 11;
     static final int KIND_GPU = 12;
+    static final int KIND_VIDEO_STREAM = 13;
 
     // View-subscribable event kinds, as in internal/driver/events.go. An event mask holds 1L << kind (1..63).
     static final int EVENT_PRESS = 1;
