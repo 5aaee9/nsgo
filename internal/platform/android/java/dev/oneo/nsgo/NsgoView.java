@@ -1978,6 +1978,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             stopKeyframes(n);
             if (n.web != null) n.web.destroy();
             if (n.video != null) n.video.destroy();
+            if (n.videoStream != null) n.videoStream.destroy();
             if (n.gpu != null) n.gpu.destroy();
             nativeGone(n);
             if (n.embedded != null) n.embedded.destroy();
@@ -2012,6 +2013,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             if (n.video != null) {
                 n.video.destroy();
                 n.video = null;
+            }
+            if (n.videoStream != null) {
+                n.videoStream.destroy();
+                n.videoStream = null;
             }
             if (n.gpu != null) {
                 n.gpu.destroy();
@@ -2280,6 +2285,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                             GpuView.dropped(frame, done -> write(Protocol.GPU_FRAME_DONE, done));
                         }
                     });
+                }
+                break;
+            }
+            case Protocol.EXT_VIDEO_STREAM: {
+                int to = message.readInt();
+                int viewId = message.readInt();
+                byte[] msg = Arrays.copyOfRange(payload, 1, payload.length);
+                if (!VideoStreamNode.dispatch(to, viewId, msg)) {
+                    ui.post(() -> VideoStreamNode.dispatch(to, viewId, msg));
                 }
                 break;
             }
@@ -5439,6 +5453,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     n.headerScreen = null;
                 }
                 if (n.video != null) n.video.destroy();
+                if (n.videoStream != null) n.videoStream.destroy();
                 if (n.gpu != null) n.gpu.destroy();
                 nativeGone(n);
                 if (n.embedded != null) n.embedded.destroy();
@@ -6126,6 +6141,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 break;
             case Protocol.ITEM_VIDEO_SEEK:
                 n.video.seek(in.readLong());
+                break;
+            case Protocol.ITEM_VIDEO_STREAM:
+                if (n.videoStream != null) n.videoStream.setResizeMode(in.readUnsignedByte());
                 break;
             case Protocol.ITEM_NATIVE:
                 embed(n, in);
@@ -8978,6 +8996,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 n.children = (ViewGroup) view;
                 n.children.addView(n.gpu, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
                 break;
+            case Protocol.KIND_VIDEO_STREAM:
+                n.videoStream = new VideoStreamNode(context, ui, surface, n.id, payload -> write(Protocol.VIDEO_STREAM_REPORT, payload));
+                n.children = (ViewGroup) view;
+                n.children.addView(n.videoStream, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+                break;
             case Protocol.KIND_SCROLL:
                 n.children = new Content(context);
                 scroller(n, false, false);
@@ -11649,6 +11672,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         GpuView gpu;
         WebNode web;
         VideoNode video;
+        VideoStreamNode videoStream;
         /** The view's background, the look it shows, its reusable applied scratch look, and the transition moving it. */
         Box background;
         Look shown;
