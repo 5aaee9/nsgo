@@ -162,6 +162,7 @@ var itemKindNames = map[ItemKind]string{
 	ItemTextLoupe:               "ItemTextLoupe",
 	ItemFocusStart:              "ItemFocusStart",
 	ItemMouseAsTouch:            "ItemMouseAsTouch",
+	ItemVideoStream:             "ItemVideoStream",
 }
 
 // String returns the kind's name, as a log or an event prints it.
