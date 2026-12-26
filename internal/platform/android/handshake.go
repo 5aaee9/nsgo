@@ -81,6 +81,8 @@ const (
 	featAudioMicros uint64 = 1 << 31
 	// featVideoStream marks a runtime that mounts KindVideoStream (VideoStreamNode), reads extVideoStream, and answers with msgVideoStreamReport.
 	featVideoStream uint64 = 1 << 32
+	// featImageCache marks a runtime that reads a trailing cache key on ITEM_IMAGE, caches decoded static bitmaps in ImageCache, and reads extImageCacheLimit.
+	featImageCache uint64 = 1 << 33
 
 	supportedProtocolFeatures uint64 = featExtendedMessages |
 		featBulkTransfer |
@@ -114,7 +116,8 @@ const (
 		featGPUBindGroupSubresource |
 		featSystemProxy |
 		featAudioMicros |
-		featVideoStream
+		featVideoStream |
+		featImageCache
 )
 
 // errIncompatibleProtocol wraps protocol version negotiation failures so callers
@@ -242,7 +245,7 @@ func negotiateHandshake(localVersion, localMinVersion uint32, localFeatures uint
 	features := localFeatures & req.Features
 	if negotiated < 2 {
 		// Legacy v1 protocol does not negotiate v2 extensions.
-		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText | featEditCommand | featAssetPacks | featPopupMenu | featCommitComposition | featSelectionHighlight | featKeyframeFrameRate | featWordBreak | featImageDecode | featDecoders | featClearTextSelection | featWheelActivation | featMaskImage | featModalBackPreview | featStyleShadow | featKeyframeFill | featSoundRegion | featGPUFrameDone | featClipPath | featGPUBindGroupSubresource | featSystemProxy | featAudioMicros | featVideoStream
+		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText | featEditCommand | featAssetPacks | featPopupMenu | featCommitComposition | featSelectionHighlight | featKeyframeFrameRate | featWordBreak | featImageDecode | featDecoders | featClearTextSelection | featWheelActivation | featMaskImage | featModalBackPreview | featStyleShadow | featKeyframeFill | featSoundRegion | featGPUFrameDone | featClipPath | featGPUBindGroupSubresource | featSystemProxy | featAudioMicros | featVideoStream | featImageCache
 	}
 	reply.Status = handshakeAccepted
 	reply.NegotiatedVersion = negotiated
