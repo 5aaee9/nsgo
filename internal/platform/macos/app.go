@@ -218,6 +218,8 @@ func (o *surface) openSurface(cfg driver.SurfaceConfig) {
 			s.setMaximized(true)
 		}
 	}
+	// Shown before its first batch, the window would show AppKit's title bar and no content until the app's title bar, frame and views come.
+	s.showFirst = !cfg.Hidden && (s.test == nil || s.test.offscreen == nil)
 	// Attach once the frame is set so the app's first layout sees the
 	// window's opening screen and content size.
 	s.attach(o.engine)
@@ -225,9 +227,6 @@ func (o *surface) openSurface(cfg driver.SurfaceConfig) {
 		s.test.main.Store(s)
 	}
 	s.devFrame.start(s)
-	// Shown before its first batch, the window would show AppKit's title
-	// bar and no content until the app's title bar, frame and views come.
-	s.showFirst = !cfg.Hidden && (s.test == nil || s.test.offscreen == nil)
 }
 
 // windowInFront returns the app's window in front, which the next one opens beside: the newest still waiting for its first batch, which shows in front of the others, else the frontmost shown. A window over its parent does not count, nor one in full screen, whose corner is the screen's.
