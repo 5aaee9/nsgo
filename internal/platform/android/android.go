@@ -188,6 +188,8 @@ const (
 	msgRemovableStorage = 61
 	// msgVideoStreamReport reports VideoStreamNode configure replies, packet flow-control credits, and async decoder errors (videostream.go, VideoStreamNode.java).
 	msgVideoStreamReport = 62
+	// msgNFCReport carries binary NFC adapter state, ISO-DEP tags/replies and HCE commands for package nfc (nfc.go, NfcBridge.java).
+	msgNFCReport = 63
 )
 
 // Extended Go-to-Java message kinds, the sub-kind byte of a msgExtended message, kept in sync with Protocol.java's EXT_* constants (TestJavaExtendedKindsMatchGo). Each is extName = n, with n from 1 up: 0 is never a kind, so a msgExtended message whose sub-kind was left out is refused rather than read as one.
@@ -256,6 +258,8 @@ const (
 	extVideoStream = 35
 	// extImageCacheLimit sets ImageCache's decoded static-bitmap byte budget (int64 bytes, featImageCache in handshake.go).
 	extImageCacheLimit = 36
+	// extNFC carries binary NFC reader and HCE commands for package nfc (nfc.go, NfcBridge.java), answered by msgNFCReport.
+	extNFC = 37
 	// extDownload carries a process-wide background download command as JSON, which NsgoEngine hands to BackgroundDownloadService.
 	extDownload = 5
 	// extGPUFrame submits an off-commit 3D GPU frame to GpuView.java, gpu.go's encoding.
@@ -598,6 +602,14 @@ func connect(opts Options) *surface {
 		if err != nil {
 			if reply := cameraUnavailableReply(msg); len(reply) > 0 {
 				driver.ReportCamera(reply)
+			}
+		}
+	})
+	driver.ConnectNFC(func(msg []byte) {
+		err := s.sendExtended(extNFC, func(w *writer) { w.buf = append(w.buf, msg...) })
+		if err != nil {
+			if reply := nfcUnavailableReply(msg); len(reply) > 0 {
+				driver.ReportNFC(reply)
 			}
 		}
 	})
@@ -1093,6 +1105,8 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			}
 		case msgCameraReport:
 			driver.ReportCamera(slices.Clone(payload))
+		case msgNFCReport:
+			driver.ReportNFC(slices.Clone(payload))
 		case msgNowPlayingCommand:
 			if fn, ok := andNowPlayingCmd.Get(); ok {
 				fn(s, &r)

@@ -198,6 +198,7 @@ final class Protocol {
             case EXT_DECODERS:
             case EXT_VIDEO_STREAM:
             case EXT_IMAGE_CACHE_LIMIT:
+            case EXT_NFC:
                 return true;
             case EXT_SYSTEM_PROXY:
                 return true;
@@ -352,6 +353,8 @@ final class Protocol {
     static final int EXT_VIDEO_STREAM = 35;
     /** Sets ImageCache's decoded static-bitmap byte budget (long bytes, featImageCache in handshake.go). */
     static final int EXT_IMAGE_CACHE_LIMIT = 36;
+    /** Carries binary NFC reader and HCE commands for package nfc (nfc.go, NfcBridge), answered by NFC_REPORT. */
+    static final int EXT_NFC = 37;
 
     // Engine protocol version handshake constants (kept in sync with handshake.go).
     static final int PROTOCOL_VERSION = 2;
@@ -758,6 +761,8 @@ final class Protocol {
     static final int REMOVABLE_STORAGE = 61;
     /** Reports VideoStreamNode configure replies, packet flow-control credits, and async decoder errors (VideoStreamNode, videostream.go). */
     static final int VIDEO_STREAM_REPORT = 62;
+    /** Reports NFC adapter state, ISO-DEP tags/replies and HCE commands for package nfc (NfcBridge, nfc.go). */
+    static final int NFC_REPORT = 63;
 
     // EXT_VIDEO_STREAM operations, VIDEO_STREAM_REPORT kinds, packet flags, and codecs (videostream.go, driver/videostream.go).
     static final int VS_OP_CONFIGURE = 1;
