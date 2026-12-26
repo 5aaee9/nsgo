@@ -118,6 +118,7 @@ func TestJavaHandshakeConstantsMatchGo(t *testing.T) {
 	checkInt("DRAW_IMAGE_TINTED", drawImageTinted)
 	checkInt("DRAW_IMAGE_SIZED", drawImageSized)
 	checkBit("FEAT_VIDEO_STREAM", featVideoStream)
+	checkBit("FEAT_IMAGE_CACHE", featImageCache)
 	checkInt("ASSET_PACKS_WATCH", assetPacksWatch)
 	checkInt("ASSET_PACKS_FETCH", assetPacksFetch)
 }
