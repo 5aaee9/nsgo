@@ -1341,7 +1341,7 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 								copyItem = &item
 							}
 						}
-						at.Spans = append(at.Spans, driver.TextSpan{Start: start, End: b.Len(), Style: ts, Cursor: sp.style.Cursor, Copy: sp.content, CopyItem: copyItem, TestID: sp.testID})
+						at.Spans = append(at.Spans, driver.TextSpan{Start: start, End: b.Len(), Style: ts, Cursor: sp.style.Cursor, Unselectable: sp.selectable == SelectableOff, Copy: sp.content, CopyItem: copyItem, TestID: sp.testID})
 						continue
 					}
 					spStyle := &sp.style
@@ -1371,7 +1371,7 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 					spanStyle.BaselineShift = spanBaselineShift(*spStyle, ts.Font.Size, spanStyle)
 					spanStyle.RTL, spanStyle.LineBreak = ts.RTL, ts.LineBreak
 					spanStyle.Align = sidedAlign(spanStyle.Align, ts.RTL)
-					span := driver.TextSpan{Start: start, End: b.Len(), Style: spanStyle, Padded: b.Len()-start > len(text), Cursor: spStyle.Cursor, Link: sp.press != nil, ContextMenu: n.h.contextMenu == nil && sp.contextMenu != nil, TestID: sp.testID,
+					span := driver.TextSpan{Start: start, End: b.Len(), Style: spanStyle, Padded: b.Len()-start > len(text), Unselectable: sp.selectable == SelectableOff, Cursor: spStyle.Cursor, Link: sp.press != nil, ContextMenu: n.h.contextMenu == nil && sp.contextMenu != nil, TestID: sp.testID,
 						Background: driver.TextBackground{
 							Color: spStyle.resolveBackground(spanStyle.Color, pal), Radius: spStyle.CornerRadius,
 							Top: spStyle.BackgroundInsetTop, Bottom: spStyle.BackgroundInsetBottom,
