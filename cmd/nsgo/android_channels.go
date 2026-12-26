@@ -307,5 +307,6 @@ func androidBaseManifest(p *project, libraries []string, hostConfig string) (apk
 		MediaPlayback:           p.Android.MediaPlayback,
 		BackgroundRefresh:       p.Background.Refresh,
 		BackgroundProcessing:    p.Background.Processing,
+		UnifiedPush:             p.Android.Push != "",
 	}, nil
 }
