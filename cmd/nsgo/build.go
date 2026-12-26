@@ -1154,6 +1154,8 @@ type coreFeatureUsage struct {
 	glass           bool
 	imageDecode     bool
 	downloads       bool
+	// userAuth is no build tag: the Linux packages of an app that uses it install its polkit policy.
+	userAuth bool
 }
 
 // listedPackagesCoreFeatures scans non-standard NSGo-importing packages in pkgs
@@ -1217,6 +1219,11 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 	}
 	authNeedles := [][]byte{
 		[]byte("AuthSession"),
+	}
+	userAuthNeedles := [][]byte{
+		[]byte("AuthenticateUser"),
+		[]byte("DeviceCredentialAvailable"),
+		[]byte("BiometricAvailability"),
 	}
 	speakNeedles := [][]byte{
 		[]byte("Speak"),
@@ -1305,9 +1312,9 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 	allSet := func() bool {
 		return out.selectionFormat && out.tailwind && out.customCursor &&
 			out.shaders && out.kageCompile && out.grid && out.scanCode && out.buttonBusy && out.hostBridge &&
-			out.authSession && out.speak && out.webView && out.glass && out.imageDecode && out.downloads
+			out.authSession && out.speak && out.webView && out.glass && out.imageDecode && out.downloads && out.userAuth
 	}
-	scanFile := func(path string, checkSel, checkTW, checkCur, checkShader, checkKage, importsCore, importsGPU, checkGrid, checkScan, checkBusy, checkHost, checkAuth, checkSpeak, checkWebView, checkGlass, checkImg, checkDownloads bool) {
+	scanFile := func(path string, checkSel, checkTW, checkCur, checkShader, checkKage, importsCore, importsGPU, checkGrid, checkScan, checkBusy, checkHost, checkAuth, checkUserAuth, checkSpeak, checkWebView, checkGlass, checkImg, checkDownloads bool) {
 		if (!checkSel || out.selectionFormat) &&
 			(!checkTW || out.tailwind) &&
 			(!checkCur || out.customCursor) &&
@@ -1318,6 +1325,7 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 			(!checkBusy || out.buttonBusy) &&
 			(!checkHost || out.hostBridge) &&
 			(!checkAuth || out.authSession) &&
+			(!checkUserAuth || out.userAuth) &&
 			(!checkSpeak || out.speak) &&
 			(!checkWebView || out.webView) &&
 			(!checkGlass || out.glass) &&
@@ -1356,6 +1364,9 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 			}
 			if checkAuth {
 				out.authSession = true
+			}
+			if checkUserAuth {
+				out.userAuth = true
 			}
 			if checkSpeak {
 				out.speak = true
@@ -1403,6 +1414,9 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 		}
 		if checkAuth && !out.authSession && containsAny(data, authNeedles) {
 			out.authSession = true
+		}
+		if checkUserAuth && !out.userAuth && containsAny(data, userAuthNeedles) {
+			out.userAuth = true
 		}
 		if checkSpeak && !out.speak && containsAny(data, speakNeedles) {
 			out.speak = true
@@ -1475,6 +1489,7 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 		checkBusy := !inFramework
 		checkHost := !inFramework
 		checkAuth := !inFramework
+		checkUserAuth := !inFramework
 		checkSpeak := !inFramework
 		checkWebView := !inFramework
 		checkImg := !inFramework
@@ -1490,14 +1505,14 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 					path = mapped
 				}
 			}
-			scanFile(path, fSel, checkStyles, checkCur, checkShader, checkKage, importsCore, importsGPU, checkGrid, checkScan, checkBusy, checkHost, checkAuth, checkSpeak, checkWebView, checkStyles, checkImg, checkDownloads)
+			scanFile(path, fSel, checkStyles, checkCur, checkShader, checkKage, importsCore, importsGPU, checkGrid, checkScan, checkBusy, checkHost, checkAuth, checkUserAuth, checkSpeak, checkWebView, checkStyles, checkImg, checkDownloads)
 		}
 		if !pkg.DepOnly {
 			for name, mapped := range overlayFiles {
 				if !strings.HasSuffix(name, ".go") {
 					continue
 				}
-				scanFile(mapped, checkSel, checkStyles, checkCur, checkShader, checkKage, importsCore, importsGPU, checkGrid, checkScan, checkBusy, checkHost, checkAuth, checkSpeak, checkWebView, checkStyles, checkImg, checkDownloads)
+				scanFile(mapped, checkSel, checkStyles, checkCur, checkShader, checkKage, importsCore, importsGPU, checkGrid, checkScan, checkBusy, checkHost, checkAuth, checkUserAuth, checkSpeak, checkWebView, checkStyles, checkImg, checkDownloads)
 			}
 		}
 	}
