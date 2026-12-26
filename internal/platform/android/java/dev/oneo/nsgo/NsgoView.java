@@ -5761,6 +5761,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             case Protocol.ITEM_SCROLL_CONFIG: {
                 Scrolling.Config c = Scrolling.Config.read(in);
                 scroller(n, c.horizontal, c.zooms());
+                n.scrollPersistTaps = c.taps == 1;
                 ((Scrolling.Scroller) n.scroller).configure(c);
                 if (n.view instanceof ScrollEdges) ((ScrollEdges) n.view).setEdges(c.edges);
                 n.insetTop = c.insetTop;
@@ -12216,6 +12217,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 for (int i = 0; i < nodes.size(); i++) {
                     Node o = nodes.valueAt(i);
                     if (o.field != null && under(o.fieldHost(), rawX, rawY)) return true;
+                    if (o != n && o.scrollPersistTaps && o.scroller != null && under(o.scroller, rawX, rawY)) return true;
                 }
                 return false;
             }
@@ -12613,6 +12615,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         /** Where children go: the view, or a scroll view's content. */
         ViewGroup children;
         FrameLayout scroller;
+        boolean scrollPersistTaps;
         /** The view's descendant focusability from before it was disabled, or -1 while it is not. */
         int focusability = -1;
         /** A modal covers it: assistive technology does not see it. */
