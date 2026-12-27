@@ -603,6 +603,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private final Set<Integer> shown = new HashSet<>();
     private final HashSet<String> batchAnnounced = new HashSet<>();
     private final ArrayList<Node> batchActiveChanged = new ArrayList<>();
+    private final ArrayList<Runnable> batchScrolls = new ArrayList<>();
 
     // The input accessory bar: the input with focus, and the accessory
     // node shown above the keyboard.
@@ -1343,6 +1344,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         clearSelection();
         setKeepScreenOn(false);
         canvasImages.clear();
+        batchScrolls.clear();
         layoutCreate = layoutUpdate = layoutDelete = null;
         ArrayList<Node> old = new ArrayList<>();
         for (int i = 0; i < nodes.size(); i++) old.add(nodes.valueAt(i));
@@ -5253,6 +5255,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             }
             batchAnnounced.clear();
             batchActiveChanged.clear();
+            batchScrolls.clear();
             for (int i = 0, count = in.readInt(); i < count; i++) {
                 int kind = in.readUnsignedByte();
                 int id = in.readInt();
@@ -5292,6 +5295,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         } catch (IOException e) {
             Log.e(TAG, "bad batch", e);
         }
+        for (int i = 0; i < batchScrolls.size(); i++) {
+            batchScrolls.get(i).run();
+        }
+        batchScrolls.clear();
         layoutCreate = layoutUpdate = layoutDelete = null;
         created.clear();
         shown.clear();
@@ -5726,19 +5733,22 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 if (n == null) break;
                 if (n.field != null) {
                     InputField field = n.field;
-                    afterLayout(field, () -> {
+                    batchScrolls.add(() -> afterLayout(field, () -> {
                         n.applied++;
                         field.scrollToPoints(x, y);
-                    });
+                    }));
                     break;
                 }
                 if (!(n.scroller instanceof Scrolling.Scroller)) break;
                 Scrolling.Scroller scroller = (Scrolling.Scroller) n.scroller;
-                // Scroll views clamp to the native bounds, which take their
-                // new size at the next layout (or over an animation).
-                afterLayout(n.scroller, () -> {
+                // Run after the batch's ITEM_FRAMEs so scrollTargetHeight()
+                // sees any new target frame or LayoutTransition motion.
+                batchScrolls.add(() -> {
                     if (n.scroller != scroller || nodes.get(n.id) != n) return;
-                    scroller.scrollToPoints(x, y, animated);
+                    afterLayout(n.scroller, () -> {
+                        if (n.scroller != scroller || nodes.get(n.id) != n) return;
+                        scroller.scrollToPoints(x, y, animated);
+                    });
                 });
                 break;
             }
@@ -5746,9 +5756,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 float x = in.readFloat(), y = in.readFloat();
                 if (n == null || !(n.scroller instanceof Scrolling.Scroller)) break;
                 Scrolling.Scroller scroller = (Scrolling.Scroller) n.scroller;
-                afterLayout(n.scroller, () -> {
+                batchScrolls.add(() -> {
                     if (n.scroller != scroller || nodes.get(n.id) != n) return;
-                    scroller.scrollByPoints(x, y);
+                    afterLayout(n.scroller, () -> {
+                        if (n.scroller != scroller || nodes.get(n.id) != n) return;
+                        scroller.scrollByPoints(x, y);
+                    });
                 });
                 break;
             }
@@ -7199,8 +7212,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     }
 
     /** Runs r once view has been laid out with what it was last given. */
-    private static void afterLayout(View view, Runnable r) {
-        if (view.isLaidOut() && !view.isLayoutRequested()) {
+    private void afterLayout(View view, Runnable r) {
+        if (!needsLayout(view)) {
             r.run();
             return;
         }
