@@ -2631,6 +2631,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 			start, end := scrollLimits(v.native)
 			var to apple.CGPoint
+			var commands uint32
 			flushedPrior := false
 			if v.sc != nil {
 				hadFollow := v.sc.follow.Active()
@@ -2640,8 +2641,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 					[2]float64{start.X, start.Y}, [2]float64{end.X, end.Y},
 					motionActive, curSize, targetSize,
 				)
-				to = apple.CGPoint{X: applyTo[0], Y: applyTo[1]}
-				v.sc.applied += appliedDelta
+				to, commands = apple.CGPoint{X: applyTo[0], Y: applyTo[1]}, appliedDelta
 				s.setScrollFollow(v, active)
 				flushedPrior = hadFollow && !active
 			} else {
@@ -2651,7 +2651,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 				}
 			}
 			at := objc.Send[apple.CGPoint](v.native, selContentOffset)
-			v.native.Send(sel("setContentOffset:animated:"), to, it.Animated)
+			v.scrollTo(to, it.Animated, commands)
 			if !it.Animated && v.sc != nil {
 				v.sc.at = driver.Point{X: driver.Points(to.X), Y: driver.Points(to.Y)}
 				if to != at {
