@@ -6184,34 +6184,12 @@ func (vm *irVM) evalCall(e shaderir.Expr) irVal {
 
 	switch callee.BuiltinFunc {
 	case shaderir.FloatF:
-		if args[0].typ.Main == shaderir.Int {
-			return irVal{typ: shaderir.Type{Main: shaderir.Float}, f: [16]float32{float32(args[0].i[0])}}
-		}
-		if args[0].typ.Main == shaderir.Uint {
-			return irVal{typ: shaderir.Type{Main: shaderir.Float}, f: [16]float32{float32(args[0].u[0])}}
-		}
-		return irVal{typ: shaderir.Type{Main: shaderir.Float}, f: [16]float32{args[0].f[0]}}
+		return irVal{typ: shaderir.Type{Main: shaderir.Float}, f: [16]float32{irValFloatAt(args[0], 0)}}
 	case shaderir.IntF:
-		var v int32
-		switch args[0].typ.Scalar() {
-		case shaderir.Int:
-			v = args[0].i[0]
-		case shaderir.Uint:
-			v = int32(args[0].u[0])
-		default:
-			v = int32(args[0].f[0])
-		}
+		v := irValIntAt(args[0], 0)
 		return irVal{typ: shaderir.Type{Main: shaderir.Int}, i: [4]int32{v}, f: [16]float32{float32(v)}}
 	case shaderir.UintF:
-		var v uint32
-		switch args[0].typ.Scalar() {
-		case shaderir.Uint:
-			v = args[0].u[0]
-		case shaderir.Int:
-			v = uint32(args[0].i[0])
-		default:
-			v = uint32(args[0].f[0])
-		}
+		v := irValUintAt(args[0], 0)
 		return irVal{typ: shaderir.Type{Main: shaderir.Uint}, u: [4]uint32{v}, f: [16]float32{float32(v)}}
 	case shaderir.Vec2F:
 		return packFloatVec(shaderir.Vec2, 2, args)
@@ -7073,14 +7051,31 @@ func (vm *irVM) evalTextureStore(texIdx int, coord, val irVal) {
 	tex.storeTexel((iz*h+iy)*w+ix, quantizeColorForFormat(tex.desc.Format, [4]float32{val.f[0], val.f[1], val.f[2], val.f[3]}))
 }
 
+func irValFloatAt(v irVal, idx int) float32 {
+	switch v.typ.Scalar() {
+	case shaderir.Bool:
+		if v.b {
+			return 1
+		}
+		return 0
+	case shaderir.Int:
+		return float32(v.i[idx])
+	case shaderir.Uint:
+		return float32(v.u[idx])
+	default:
+		return v.f[idx]
+	}
+}
+
 func packFloatVec(bt shaderir.BasicType, n int, args []irVal) irVal {
 	out := irVal{typ: shaderir.Type{Main: bt}}
 	if len(args) == 0 {
 		return out
 	}
 	if len(args) == 1 && args[0].typ.VectorElementCount() < 2 {
+		v := irValFloatAt(args[0], 0)
 		for i := range n {
-			out.f[i] = args[0].f[0]
+			out.f[i] = v
 		}
 		return out
 	}
@@ -7088,7 +7083,7 @@ func packFloatVec(bt shaderir.BasicType, n int, args []irVal) irVal {
 	for _, a := range args {
 		cnt := max(a.typ.VectorElementCount(), 1)
 		for i := 0; i < cnt && k < n; i++ {
-			out.f[k] = a.f[i]
+			out.f[k] = irValFloatAt(a, i)
 			k++
 		}
 	}
@@ -7097,6 +7092,11 @@ func packFloatVec(bt shaderir.BasicType, n int, args []irVal) irVal {
 
 func irValIntAt(v irVal, idx int) int32 {
 	switch v.typ.Scalar() {
+	case shaderir.Bool:
+		if v.b {
+			return 1
+		}
+		return 0
 	case shaderir.Int:
 		return v.i[idx]
 	case shaderir.Uint:
@@ -7108,6 +7108,11 @@ func irValIntAt(v irVal, idx int) int32 {
 
 func irValUintAt(v irVal, idx int) uint32 {
 	switch v.typ.Scalar() {
+	case shaderir.Bool:
+		if v.b {
+			return 1
+		}
+		return 0
 	case shaderir.Uint:
 		return v.u[idx]
 	case shaderir.Int:
