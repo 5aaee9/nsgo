@@ -600,7 +600,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     /** The keyboard's last motion, from its WindowInsetsAnimation (API 30). */
     private final LayoutTransition.Keyboard keyboardMotion = new LayoutTransition.Keyboard();
     private final Set<Integer> created = new HashSet<>();
-    private final Set<Integer> shown = new HashSet<>();
     private final HashSet<String> batchAnnounced = new HashSet<>();
     private final ArrayList<Node> batchActiveChanged = new ArrayList<>();
     private final ArrayList<Runnable> batchScrolls = new ArrayList<>();
@@ -1356,7 +1355,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         for (Ghost ghost : ghosts) ghost.overlay.remove(ghost.view);
         ghosts.clear();
         created.clear();
-        shown.clear();
         touchViews.clear();
         rootView = null;
         removeAllViews();
@@ -5301,7 +5299,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         batchScrolls.clear();
         layoutCreate = layoutUpdate = layoutDelete = null;
         created.clear();
-        shown.clear();
         for (int i = 0; i < batchActiveChanged.size(); i++) {
             Node n = batchActiveChanged.get(i);
             if (nodes.get(n.id) != n || n.activeDescendant == 0) continue;
@@ -6789,21 +6786,19 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      * Moves n to frame f, animating from where it shows with the batch's
      * Update, else with the item's own transition when it has one.
      */
-    private boolean hiddenOrNewlyShown(Node n) {
-        if (n.view.getVisibility() == View.GONE) return true;
-        if (shown.isEmpty()) return false;
-        for (Node p = n; p != null; p = p.up) {
-            if (shown.contains(p.id)) return true;
-        }
-        return false;
-    }
-
     private void setFrame(Node n, float[] f, LayoutTransition own) {
         float[] target = n.motion != null ? n.motion.target : n.frame;
         if (target != null && Arrays.equals(target, f)) return;
+        if ((own != null && own.curve != LayoutTransition.SPRING && own.duration <= 0)
+                || n.view.getVisibility() == View.GONE) {
+            n.motion = null;
+            moving.remove(n);
+            place(n, f);
+            return;
+        }
         LayoutTransition motion = own;
         long start = System.nanoTime();
-        if (layoutUpdate != null && !created.contains(n.id) && !hiddenOrNewlyShown(n)) {
+        if (layoutUpdate != null && !created.contains(n.id)) {
             motion = layoutUpdate;
             start = batchTime;
         }
@@ -9389,14 +9384,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (n.image != null) n.image.setTint(Text.argb(tint));
         // Clipping the render node would cut off its own shadows and outline.
         view.setClipToOutline(false);
-        int prevVis = view.getVisibility();
         int nextVis = Protocol.flag(flags, 1) ? GONE : VISIBLE;
         view.setVisibility(nextVis);
         if (nextVis == GONE) {
             n.motion = null;
             moving.remove(n);
-        } else if (prevVis == GONE && layoutUpdate != null) {
-            shown.add(n.id);
         }
         if (n.background == null) {
             n.background = new Box();
