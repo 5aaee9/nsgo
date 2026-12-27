@@ -3,6 +3,7 @@
 package ios
 
 import (
+	"math"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
@@ -51,10 +52,32 @@ type scrollState struct {
 	applied uint32
 	follow  apple.ScrollResizeFollow
 	sticky  scrollbar.StickyCells
+	// leaving is where a scroll starts while UIKit takes it on, nil at any other time.
+	leaving *scrollStart
 	// tvOS indirect remote-surface scrolling state (tvscroll.go).
 	defaultTouchTypes objc.ID
 	indirectPan       bool
 	tvFocusable       bool
+}
+
+// scrollStart is the offset a scroll starts from and how many of the core's commands it stands for.
+type scrollStart struct {
+	at       apple.CGPoint
+	commands uint32
+}
+
+// scrollTo scrolls to to, which applies the given number of the core's commands. An animation or glide under way ends first, within UIKit's call: scrollEvent reports that end as the earlier scroll's, without the new commands, and not as the view coming to rest.
+func (v *view) scrollTo(to apple.CGPoint, animated bool, commands uint32) {
+	if v.sc != nil {
+		v.sc.applied += commands
+		at := objc.Send[apple.CGPoint](v.native, selContentOffset)
+		// UIKit rounds offsets to the display's pixels: less than half of one moves nothing.
+		if half := 0.5 / max(float64(v.surface.env.PixelRatio), 1); math.Abs(to.X-at.X) >= half || math.Abs(to.Y-at.Y) >= half {
+			v.sc.leaving = &scrollStart{at, commands}
+			defer func() { v.sc.leaving = nil }()
+		}
+	}
+	v.native.Send(sel("setContentOffset:animated:"), to, animated)
 }
 
 // scrollBy moves the offset by d unclamped, which UIKit's drag and glide
@@ -572,6 +595,13 @@ func subviews(view objc.ID) []objc.ID {
 
 // scrollEvent reports kind on scroll view v at its offset and zoom.
 func (v *view) scrollEvent(kind driver.EventKind) {
+	applied := v.sc.applied
+	if l := v.sc.leaving; l != nil && objc.Send[apple.CGPoint](v.native, selContentOffset) == l.at {
+		if kind == driver.EventScrollEnd {
+			return
+		}
+		applied -= l.commands
+	}
 	defer v.surface.reportGeometry()
 	if kind == driver.EventScrollEnd {
 		// At rest: the values that snap as a scroll ends settle.
@@ -582,7 +612,7 @@ func (v *view) scrollEvent(kind driver.EventKind) {
 		}
 	}
 	o := objc.Send[apple.CGPoint](v.native, selContentOffset)
-	e := driver.Event{Kind: kind, Point: driver.Point{X: driver.Points(o.X), Y: driver.Points(o.Y)}, Count: v.sc.applied}
+	e := driver.Event{Kind: kind, Point: driver.Point{X: driver.Points(o.X), Y: driver.Points(o.Y)}, Count: applied}
 	if v.sc.zoom != 0 {
 		e.Value = float32(objc.Send[float64](v.native, selZoomScale))
 	}
