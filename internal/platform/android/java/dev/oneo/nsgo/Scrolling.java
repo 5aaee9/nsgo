@@ -289,6 +289,9 @@ final class Scrolling {
         /** Whether PointerEventsBoxNone disables the scroll view itself while keeping children interactive. */
         default boolean boxNone() { return false; }
 
+        /** Whether a touch responder currently blocks native scrolling (ITEM_BLOCK_NATIVE). */
+        default boolean nativeBlocked() { return false; }
+
         /** Reports a touch the scroll view itself took (not a child inside) for press forwarding (#6129). */
         default void scrollTouch(MotionEvent e, boolean scrolled) {}
     }
@@ -1033,7 +1036,7 @@ final class Scrolling {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
-            if (d.config.noScroll || d.host.boxNone()) return false;
+            if (d.config.noScroll || d.host.boxNone() || d.host.nativeBlocked()) return false;
             boolean pull = d.intercept(e);
             boolean prev = claimingDisallow;
             claimingDisallow = true;
@@ -1046,7 +1049,7 @@ final class Scrolling {
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
-            if (d.config.noScroll || d.host.boxNone()) return false;
+            if (d.config.noScroll || d.host.boxNone() || d.host.nativeBlocked()) return false;
             if (d.before(e)) return true;
             boolean r = superTouch(e);
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN && r) d.ownDown = true;
@@ -1170,14 +1173,14 @@ final class Scrolling {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
-            if (d.config.noScroll || d.host.boxNone()) return false;
+            if (d.config.noScroll || d.host.boxNone() || d.host.nativeBlocked()) return false;
             d.intercept(e);
             return super.onInterceptTouchEvent(e);
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
-            if (d.config.noScroll || d.host.boxNone()) return false;
+            if (d.config.noScroll || d.host.boxNone() || d.host.nativeBlocked()) return false;
             d.before(e);
             boolean r = super.onTouchEvent(e);
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN && r) d.ownDown = true;
@@ -1442,7 +1445,7 @@ final class Scrolling {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
-            if (config.noScroll || host.boxNone()) return false;
+            if (config.noScroll || host.boxNone() || host.nativeBlocked()) return false;
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = lastX = e.getX();
@@ -1507,7 +1510,7 @@ final class Scrolling {
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
-            if (config.noScroll || host.boxNone()) return false;
+            if (config.noScroll || host.boxNone() || host.nativeBlocked()) return false;
             if (tracker[0] == null) tracker[0] = android.view.VelocityTracker.obtain();
             tracker[0].addMovement(e);
             // The fingers' middle pans while they pinch. A finger going up is
