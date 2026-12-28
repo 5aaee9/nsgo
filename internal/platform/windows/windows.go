@@ -1175,6 +1175,7 @@ func serveMessage(m *msg, own func(t *window) bool) {
 			return
 		}
 		t.reportModality(m.Message, m.WParam, m.LParam)
+		t.keyArrived(m.Message, m.WParam)
 		if m.Message == wmKeyDown && t.escapeFullscreenVideo(m.WParam, m.LParam) {
 			return
 		}
@@ -2425,6 +2426,7 @@ func (w *window) apply(b *driver.MountBatch) {
 			}
 		case driver.ItemEditCommand:
 			if v.field != nil {
+				v.field.endKeyWait()
 				w.editCommand(v.field, driver.EditAction(it.Count))
 			}
 		case driver.ItemCommitComposition:
@@ -3810,6 +3812,9 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 	case wmTSFComposition:
 		if in := w.focusedField(); in != nil {
 			in.applyTSFComposition(false)
+			if in.wait.key == 0 {
+				in.endKeyWait()
+			}
 		}
 		return 0
 	case wmAlert:
@@ -4296,6 +4301,11 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			if imeSwitch.w == w {
 				w.imeReady()
 			}
+		case keyWaitTimer:
+			killTimer.Call(w.hwnd, keyWaitTimer)
+			if in := w.focusedField(); in != nil {
+				in.endKeyWait()
+			}
 		case animDeadlineTimer:
 			w.onAnimDeadline()
 		case swapRetryTimer:
@@ -4305,6 +4315,7 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		}
 		return 0
 	case wmKeyDown:
+		w.keyArrived(wmKeyDown, wParam)
 		if !repeated(lParam) {
 			w.modifierKey(wParam)
 		}
