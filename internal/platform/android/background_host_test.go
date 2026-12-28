@@ -4,17 +4,74 @@ package android
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/engine"
 )
+
+func TestHeadlessMemoryPressureBeforeStart(t *testing.T) {
+	var input bytes.Buffer
+	runtime := surface{out: folderTestPipe{write: input.Write}}
+	pressure := func(level core.MemoryPressure) {
+		t.Helper()
+		if err := runtime.send(msgMemoryPressure, func(w *writer) { w.byte(byte(level)) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pressure(core.MemoryPressureWarning)
+	if err := runtime.send(msgStart, func(w *writer) {
+		w.points(360)
+		w.points(640)
+		w.u32(0) // no folds
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pressure(core.MemoryPressureCritical)
+
+	// Keep the pipe open until the engine has handled the last message.
+	reader, closer := io.Pipe()
+	defer closer.Close()
+	s := newTestAndroidSurface(newFakeJavaTextRuntime(), true)
+	s.in = io.MultiReader(&input, reader)
+	received := make(chan core.MemoryPressure, 2)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.serve(func(cx *core.Scope) core.Node {
+			cx.OnMemoryPressure(func(level core.MemoryPressure) { received <- level })
+			return core.View{}
+		}, Options{}, nil)
+	}()
+	select {
+	case <-s.started:
+	case <-time.After(time.Second):
+		t.Fatal("memory pressure blocked the pipe before START")
+	}
+	select {
+	case level := <-received:
+		if level != core.MemoryPressureCritical {
+			t.Errorf("received %v, want only the pressure reported after START", level)
+		}
+	case <-time.After(time.Second):
+		t.Error("no memory pressure delivered after START")
+	}
+	closer.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("pipe reader did not exit")
+	}
+}
 
 // TestConnectBackgroundRefreshWorksWithoutSurface verifies that a headless cold start
 // (NSGO_BACKGROUND_REFRESH=1 with no prior msgEnvironment or msgEngineHandshake)

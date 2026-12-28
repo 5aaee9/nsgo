@@ -1120,8 +1120,10 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 		case msgVideoStreamReport:
 			s.videoStreams.handleReport(&r)
 		case msgMemoryPressure:
-			if level, ok := readMemoryPressure(&r); ok {
-				s.dispatchTo(0, driver.Event{Kind: driver.EventMemoryPressure, Index: int(level)})
+			// A headless process can receive pressure before START. Waiting for
+			// the engine here would block the reader that must handle START.
+			if level, ok := readMemoryPressure(&r); ok && s.engine != nil {
+				s.engine.Dispatch(driver.Event{Kind: driver.EventMemoryPressure, Index: int(level)})
 			}
 		case msgDNS:
 			servers := make([]string, r.u32())
