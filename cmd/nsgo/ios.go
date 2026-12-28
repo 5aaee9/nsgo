@@ -276,11 +276,10 @@ func buildIOSApp(ctx context.Context, p *project, sys *appleOS, dir string, simu
 	}
 	flags, build := []string{"-Wl,-w"}, buildExtra{target: target}
 	if !withXcode(ctx) {
-		if build.iosStubs, err = os.MkdirTemp("", "nsgo-ios-stubs-"); err != nil {
-			return "", err
-		}
-		defer os.RemoveAll(build.iosStubs)
-		flags = append(flags, iosStubFlags(build.iosStubs)...)
+		// Go hashes these flags into the executable's build ID, so the path must not change with the build or the checkout: Go links in the app's directory, from where this one is always the same.
+		stubs := filepath.Join(".nsgo", "ios-stubs")
+		build.iosStubs = filepath.Join(p.Dir, stubs)
+		flags = append(flags, iosStubFlags(stubs)...)
 	}
 	link, done, err := appleLinkFlags(p, sys, simulator, flags...)
 	if err != nil {

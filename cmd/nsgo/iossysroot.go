@@ -236,10 +236,13 @@ func iosStubFlags(dir string) []string {
 	return []string{"-L" + filepath.Join(dir, "usr", "lib"), "-F" + filepath.Join(dir, "System", "Library", "Frameworks")}
 }
 
-// writeIOSStubs writes to dir the stubs a link of pkgs, as go list -deps gives them, needs. files are those the build's overlay adds to the package it builds, by name.
+// writeIOSStubs makes dir hold the stubs a link of pkgs, as go list -deps gives them, needs, and no others. files are those the build's overlay adds to the package it builds, by name.
 func writeIOSStubs(dir string, pkgs []licensePackage, files map[string]string) error {
 	imports, err := iosImports(pkgs, files)
 	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
 	return writeTree(dir, iosStubs(imports))
