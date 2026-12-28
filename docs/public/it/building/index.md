@@ -42,7 +42,7 @@ La build web include `.wasm.br` e `.wasm.gz` precompressi; vedi [Pubblicare sul 
 
 ## Download di impacchettamento fissati
 
-`nsgo fetch -target linux_x64,macos_arm64,windows_x64` elenca i file che `build` scarica per impacchettare, con URL e checksum. Per una CI offline, mettili in una cartella e punta `NSGO_DOWNLOADS_DIR` a essa. Non copre i moduli Go né i [file nativi delle librerie](../libraries.md#librerie-dai-pacchetti-go).
+`nsgo fetch -target linux_x64,macos_arm64,windows_x64` elenca i file che `build` scarica per impacchettare, con URL e checksum. Con la cartella di un'app, come in `nsgo fetch -target ios .`, elenca anche i [file nativi delle sue librerie](../libraries.md#librerie-dai-pacchetti-go). Per una CI offline, mettili in una cartella con i nomi elencati e punta `NSGO_DOWNLOADS_DIR` a essa. Non copre i moduli Go.
 
 In GitHub Actions, [setup-nsgo](https://github.com/nsgo-dev/setup-nsgo) con `fetch: linux_x64,macos_arm64,windows_x64` li scarica in `NSGO_DOWNLOADS_DIR`, ne verifica i checksum e li mette in cache.
 

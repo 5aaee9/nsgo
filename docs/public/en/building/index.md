@@ -42,7 +42,7 @@ The web build includes precompressed `.wasm.br` and `.wasm.gz`; see [Publishing 
 
 ## Pinned packaging downloads
 
-`nsgo fetch -target linux_x64,macos_arm64,windows_x64` lists the files `build` downloads to package, with their URLs and checksums. For offline CI, put them in a folder and point `NSGO_DOWNLOADS_DIR` at it. This does not cover Go modules or [libraries' native files](../libraries.md#libraries-from-go-packages).
+`nsgo fetch -target linux_x64,macos_arm64,windows_x64` lists the files `build` downloads to package, with their URLs and checksums. Given an app's directory, as in `nsgo fetch -target ios .`, it also lists the [native files of the app's libraries](../libraries.md#libraries-from-go-packages). For offline CI, put them in a folder under the listed names and point `NSGO_DOWNLOADS_DIR` at it. This does not cover Go modules.
 
 In GitHub Actions, [setup-nsgo](https://github.com/nsgo-dev/setup-nsgo) with `fetch: linux_x64,macos_arm64,windows_x64` downloads them into `NSGO_DOWNLOADS_DIR`, checks their pins and caches them.
 

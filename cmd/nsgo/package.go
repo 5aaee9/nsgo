@@ -45,6 +45,22 @@ func zipMethodFor(name string) uint16 {
 	return zip.Deflate
 }
 
+// zipHeader is zip.FileInfoHeader with the time SOURCE_DATE_EPOCH sets, if any, so that the same files make the same archive.
+func zipHeader(info fs.FileInfo) (*zip.FileHeader, error) {
+	epoch, err := sourceDateEpoch()
+	if err != nil {
+		return nil, err
+	}
+	h, err := zip.FileInfoHeader(info)
+	if err != nil {
+		return nil, err
+	}
+	if !epoch.IsZero() {
+		h.Modified = epoch
+	}
+	return h, nil
+}
+
 // writeZip packs dir as the zip archive at dst, its files under prefix, or
 // at the top without one.
 func writeZip(dir, dst, prefix string) error {
@@ -68,7 +84,7 @@ func writeZip(dir, dst, prefix string) error {
 		if err != nil {
 			return err
 		}
-		h, err := zip.FileInfoHeader(info)
+		h, err := zipHeader(info)
 		if err != nil {
 			return err
 		}

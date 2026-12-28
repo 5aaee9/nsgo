@@ -359,6 +359,51 @@ func TestPackageNativesCacheAndCorruption(t *testing.T) {
 	}
 }
 
+// NSGO_DOWNLOADS_DIR's folder provides a library without the network, even if the folder is read-only as in the Nix store. A library it lacks or has corrupt still comes from the cache.
+func TestPackageNativesDownloadsDir(t *testing.T) {
+	data := nativeELF(false)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(data) }))
+	defer server.Close()
+	library := nativeLibrary{Name: "fixture.so", URL: server.URL, SHA256: nativeDigest(data)}
+	dir, home := t.TempDir(), t.TempDir()
+	t.Setenv(downloadsDirEnv, dir)
+	for _, name := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
+		t.Setenv(name, home)
+	}
+	given := filepath.Join(dir, library.SHA256)
+	source := func() string {
+		t.Helper()
+		path, err := library.source(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	if path := source(); path == given {
+		t.Fatal("a library the folder lacks was put there")
+	}
+	server.Close()
+	os.WriteFile(given, []byte("corrupt"), 0o644)
+	if path := source(); path == given {
+		t.Fatal("the folder's corrupt library was used")
+	}
+	os.WriteFile(given, data, 0o644)
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	if path := source(); path != given {
+		t.Fatalf("library from %s, not the folder", path)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+		t.Fatalf("the folder holds %v, %v", files, err)
+	}
+	library.SHA256 = strings.Repeat("0", 64)
+	if _, err := library.source(t.Context()); err == nil || !strings.Contains(err.Error(), downloadsDirEnv) {
+		t.Fatalf("a library missing offline: %v", err)
+	}
+}
+
 func TestPackageNativesRejectBadDownloads(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("wrong")) }))
 	defer server.Close()

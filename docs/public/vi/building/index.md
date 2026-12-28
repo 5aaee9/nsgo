@@ -42,7 +42,7 @@ Bản build web kèm `.wasm.br` và `.wasm.gz` nén sẵn; xem [Phát hành trê
 
 ## Tệp tải xuống được ghim khi đóng gói
 
-`nsgo fetch -target linux_x64,macos_arm64,windows_x64` liệt kê các tệp mà `build` tải về để đóng gói, kèm URL và checksum. Với CI offline, đặt chúng vào một thư mục và trỏ `NSGO_DOWNLOADS_DIR` tới đó. Việc này không bao gồm module Go hay [tệp native của thư viện](../libraries.md#thư-viện-từ-package-go).
+`nsgo fetch -target linux_x64,macos_arm64,windows_x64` liệt kê các tệp mà `build` tải về để đóng gói, kèm URL và checksum. Khi có thư mục của ứng dụng, như `nsgo fetch -target ios .`, lệnh này cũng liệt kê [tệp native của các thư viện mà ứng dụng dùng](../libraries.md#thư-viện-từ-package-go). Với CI offline, đặt chúng vào một thư mục theo tên đã liệt kê và trỏ `NSGO_DOWNLOADS_DIR` tới đó. Việc này không bao gồm module Go.
 
 Trong GitHub Actions, [setup-nsgo](https://github.com/nsgo-dev/setup-nsgo) với `fetch: linux_x64,macos_arm64,windows_x64` tải chúng vào `NSGO_DOWNLOADS_DIR`, kiểm tra checksum và lưu vào bộ nhớ đệm.
 

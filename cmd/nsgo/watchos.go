@@ -617,7 +617,7 @@ func writeWatchIPA(stubApp, watchKitWK, dst string) error {
 		if _, err := zw.CreateHeader(dirHeader); err != nil {
 			return err
 		}
-		h, err := zip.FileInfoHeader(info)
+		h, err := zipHeader(info)
 		if err != nil {
 			return err
 		}
@@ -659,7 +659,7 @@ func addZipDir(zw *zip.Writer, dir, prefix string) error {
 		if err != nil {
 			return err
 		}
-		h, err := zip.FileInfoHeader(info)
+		h, err := zipHeader(info)
 		if err != nil {
 			return err
 		}

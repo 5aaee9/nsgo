@@ -42,7 +42,7 @@ Web derlemesi önceden sıkıştırılmış `.wasm.br` ve `.wasm.gz` içerir; na
 
 ## Sabitlenmiş paketleme indirmeleri
 
-`nsgo fetch -target linux_x64,macos_arm64,windows_x64`, `build`'in paketlemek için indirdiği dosyaları URL'leri ve sağlama toplamlarıyla listeler. Çevrimdışı CI için onları bir klasöre koyun ve `NSGO_DOWNLOADS_DIR`'ı oraya yönlendirin. Bu, Go modüllerini veya [kitaplıkların yerel dosyalarını](../libraries.md#go-paketlerinden-kitaplıklar) kapsamaz.
+`nsgo fetch -target linux_x64,macos_arm64,windows_x64`, `build`'in paketlemek için indirdiği dosyaları URL'leri ve sağlama toplamlarıyla listeler. Bir uygulamanın diziniyle, örneğin `nsgo fetch -target ios .`, [uygulamanın kitaplıklarının yerel dosyalarını](../libraries.md#go-paketlerinden-kitaplıklar) da listeler. Çevrimdışı CI için onları listelenen adlarla bir klasöre koyun ve `NSGO_DOWNLOADS_DIR`'ı oraya yönlendirin. Bu, Go modüllerini kapsamaz.
 
 GitHub Actions'ta `fetch: linux_x64,macos_arm64,windows_x64` ile [setup-nsgo](https://github.com/nsgo-dev/setup-nsgo) bunları `NSGO_DOWNLOADS_DIR` içine indirir, sağlama toplamlarını doğrular ve önbelleğe alır.
 

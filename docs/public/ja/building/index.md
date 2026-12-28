@@ -41,7 +41,7 @@ Web のビルドには事前圧縮した `.wasm.br` と `.wasm.gz` が含まれ�
 
 ## 固定されたパッケージ用ダウンロード
 
-`nsgo fetch -target linux_x64,macos_arm64,windows_x64` は、`build` がパッケージのためにダウンロードするファイルを URL とチェックサムとともに一覧します。オフラインの CI では、それらをフォルダに置いて `NSGO_DOWNLOADS_DIR` で指定します。Go モジュールと[ライブラリのネイティブファイル](../libraries.md#go-パッケージのネイティブコード)は対象外です。
+`nsgo fetch -target linux_x64,macos_arm64,windows_x64` は、`build` がパッケージのためにダウンロードするファイルを URL とチェックサムとともに一覧します。`nsgo fetch -target ios .` のようにアプリのディレクトリを指定すると、アプリが使う[ライブラリのネイティブファイル](../libraries.md#go-パッケージのネイティブコード)も一覧します。オフラインの CI では、それらを一覧の名前でフォルダに置いて `NSGO_DOWNLOADS_DIR` で指定します。Go モジュールは対象外です。
 
 GitHub Actions では [setup-nsgo](https://github.com/nsgo-dev/setup-nsgo) に `fetch: linux_x64,macos_arm64,windows_x64` を指定すると、これらを `NSGO_DOWNLOADS_DIR` にダウンロードし、チェックサムを確かめてキャッシュします。
 
