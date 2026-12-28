@@ -163,13 +163,27 @@ func iosEnv(ctx context.Context, sys *appleOS, simulator bool) ([]string, error)
 	return append([]string{"GOOS=ios", "GOARCH=" + goarch}, appleCgoEnv(clang, flags)...), nil
 }
 
-// appleBuildInfo returns the toolchain metadata Xcode writes into a device bundle's Info.plist, which App Store Connect reads to tell the SDK and Xcode an upload was built with (#889), and the arm64 requirement it asks of an app. Without Xcode it names only the SDK version iOS reads. Simulator bundles go to no store and leave it out.
+// appleBuildInfo returns the toolchain metadata Xcode writes into a device bundle's Info.plist, which App Store Connect reads to tell the SDK and Xcode an upload was built with (#889), and the arm64 requirement it asks of an app. Without Xcode it names only the SDK: SDKROOT's, or the version iOS reads. Simulator bundles go to no store and leave it out.
 func appleBuildInfo(ctx context.Context, sys *appleOS, simulator bool) (map[string]any, error) {
 	if simulator {
 		return nil, nil
 	}
 	sdk := sys.sdkName(false)
 	if !withXcode(ctx) {
+		root, err := sdkRootIOS()
+		if err != nil {
+			return nil, err
+		}
+		if root != nil {
+			return map[string]any{
+				"DTPlatformName":               sdk,
+				"DTPlatformVersion":            root.version,
+				"DTPlatformBuild":              root.build,
+				"DTSDKName":                    root.name,
+				"DTSDKBuild":                   root.build,
+				"UIRequiredDeviceCapabilities": []any{"arm64"},
+			}, nil
+		}
 		return map[string]any{
 			"DTPlatformName":               sdk,
 			"DTPlatformVersion":            iosSDKVersion,
@@ -275,7 +289,11 @@ func buildIOSApp(ctx context.Context, p *project, sys *appleOS, dir string, simu
 		target += "_simulator"
 	}
 	flags, build := []string{"-Wl,-w"}, buildExtra{target: target}
-	if !withXcode(ctx) {
+	stubbed, err := iosNeedsStubs(ctx)
+	if err != nil {
+		return "", err
+	}
+	if stubbed {
 		// Go hashes these flags into the executable's build ID, so the path must not change with the build or the checkout: Go links in the app's directory, from where this one is always the same.
 		stubs := filepath.Join(".nsgo", "ios-stubs")
 		build.iosStubs = filepath.Join(p.Dir, stubs)

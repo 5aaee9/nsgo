@@ -749,7 +749,7 @@ type buildExtra struct {
 	files map[string]string
 	// target is NSGo's name of what the build is for, such as ios_simulator, whose native libraries the linked packages' nsgo-natives.yaml give (nativeTarget); empty takes none.
 	target string
-	// iosStubs is the directory the stubs of the iOS libraries the build links are written to (writeIOSStubs); empty with Xcode, whose SDK has them.
+	// iosStubs is the directory the stubs of the iOS libraries the build links are written to (writeIOSStubs); empty with Xcode or an SDK in SDKROOT, which have them.
 	iosStubs string
 }
 

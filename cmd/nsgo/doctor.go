@@ -35,6 +35,8 @@ type machine struct {
 	pathGo       bool   // minGo's toolchain is on PATH, where GOTOOLCHAIN=path looks for it
 	xcode        string // Xcode's version
 	iosClang     string // the clang that links iOS apps on Linux
+	iosSDK       string // the SDK SDKROOT names for them
+	iosSDKErr    string // why SDKROOT names none
 	rcodesign    string // what signs iOS apps on Linux
 	sdks         map[string]bool
 	simulators   map[string]int // available simulators by OS, "iOS"
@@ -195,6 +197,12 @@ func (m *machine) tools() []verdict {
 			out = append(out, yes().with("clang and lld for iOS "+dim(m.iosClang)))
 		} else {
 			out = append(out, elsewhere(fmt.Sprintf("no clang with lld %d or newer: building iOS apps needs both", minIOSLLVM)))
+		}
+		switch {
+		case m.iosSDKErr != "":
+			out = append(out, no(m.iosSDKErr))
+		case m.iosSDK != "":
+			out = append(out, yes().with("iOS SDK "+dim(m.iosSDK)))
 		}
 		if m.rcodesign != "" {
 			out = append(out, yes().with("signing iOS apps with rcodesign "+dim(m.rcodesign)))
@@ -387,6 +395,11 @@ func probe(ctx context.Context) *machine {
 	if m.goos == "linux" {
 		m.linuxLibs = missingLinuxLibs()
 		m.iosClang, _ = findIOSClang(ctx)
+		if sdk, err := sdkRootIOS(); err != nil {
+			m.iosSDKErr = err.Error()
+		} else if sdk != nil {
+			m.iosSDK = sdk.name + " " + sdk.path
+		}
 		m.rcodesign, _ = exec.LookPath("rcodesign")
 	}
 	for _, mp := range miniProgramPlatforms {

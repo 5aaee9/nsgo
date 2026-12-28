@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"debug/macho"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -272,6 +273,7 @@ func TestFindIOSClang(t *testing.T) {
 
 func TestIOSEnvWithoutXcode(t *testing.T) {
 	setMacHost(t, false)
+	t.Setenv("SDKROOT", "")
 	useCacheDir(t)
 	dir := fakeTools(t, true, map[string]string{"clang": "echo ${0%/*}/ld64.lld\n", "ld64.lld": "echo LLD 21.1.8\n"})
 	for _, tc := range []struct {
@@ -384,6 +386,7 @@ func TestIOSSwiftPartsNeedXcode(t *testing.T) {
 func TestIOSAppReproducibleWithoutXcode(t *testing.T) {
 	fullmatrix.Needs(t, "ios/arm64")
 	setMacHost(t, false)
+	t.Setenv("SDKROOT", "")
 	if _, err := findIOSClang(t.Context()); err != nil {
 		t.Skip(err)
 	}
@@ -408,6 +411,7 @@ func TestIOSAppReproducibleWithoutXcode(t *testing.T) {
 func TestIOSAppLinksWithoutXcode(t *testing.T) {
 	fullmatrix.Needs(t, "ios/arm64")
 	setMacHost(t, false)
+	t.Setenv("SDKROOT", "")
 	if _, err := findIOSClang(t.Context()); err != nil {
 		t.Skip(err)
 	}
@@ -454,5 +458,125 @@ func main() { nsgo.RunKeyboard(func(*keyboard.Session) keyboard.Instance { retur
 	}
 	if name := installName(t, filepath.Join(app, "Frameworks", ghosttyFramework, "GhosttyVT")); name != "@rpath/"+ghosttyFramework+"/GhosttyVT" {
 		t.Errorf("the terminal framework's install name is %q", name)
+	}
+}
+
+// fakeIOSSDK writes the files of an SDK that sdkRootIOS reads and returns its directory.
+func fakeIOSSDK(t *testing.T, name, version, build string) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"SDKSettings.json": fmt.Sprintf(`{"CanonicalName": %q, "Version": %q}`, name, version),
+		"System/Library/CoreServices/SystemVersion.plist": `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>ProductBuildVersion</key><string>` + build + `</string></dict></plist>
+`,
+	})
+	return dir
+}
+
+func TestSDKRootIOS(t *testing.T) {
+	t.Setenv("SDKROOT", "")
+	if sdk, err := sdkRootIOS(); sdk != nil || err != nil {
+		t.Errorf("without SDKROOT: %v, %v", sdk, err)
+	}
+	root := fakeIOSSDK(t, "iphoneos26.4", "26.4", "23E237")
+	t.Setenv("SDKROOT", root)
+	sdk, err := sdkRootIOS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (iosSDK{path: root, name: "iphoneos26.4", version: "26.4", build: "23E237"}); *sdk != want {
+		t.Errorf("SDK %+v, want %+v", *sdk, want)
+	}
+	for _, tc := range []struct{ root, want string }{
+		{fakeIOSSDK(t, "iphonesimulator26.4", "26.4", "23E237"), `the SDK "iphonesimulator26.4", not an iPhoneOS SDK`},
+		{fakeIOSSDK(t, "macosx26.4", "26.4", "25E237"), `the SDK "macosx26.4", not an iPhoneOS SDK`},
+		{fakeIOSSDK(t, "iphoneos26.4", "26.4", ""), "names no ProductBuildVersion"},
+		{t.TempDir(), "SDKROOT names no SDK"},
+	} {
+		t.Setenv("SDKROOT", tc.root)
+		if sdk, err := sdkRootIOS(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, %v; want an error with %q", tc.root, sdk, err, tc.want)
+		}
+	}
+}
+
+// With an SDK in SDKROOT, clang compiles and links against it, and the bundle names it as Xcode's would.
+func TestIOSEnvWithSDKROOT(t *testing.T) {
+	setMacHost(t, false)
+	useCacheDir(t)
+	fakeTools(t, true, map[string]string{"clang": "echo ${0%/*}/ld64.lld\n", "ld64.lld": "echo LLD 21.1.8\n"})
+	root := fakeIOSSDK(t, "iphoneos26.4", "26.4", "23E237")
+	t.Setenv("SDKROOT", root)
+	env, err := iosEnv(t.Context(), iOS, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc := envValue(env, "CC")
+	if i := slices.Index(cc, "-isysroot"); i < 0 || i+1 >= len(cc) || cc[i+1] != root || !slices.Contains(cc, "-Wno-incompatible-sysroot") {
+		t.Errorf("CC = %q", cc)
+	}
+	if stubbed, err := iosNeedsStubs(t.Context()); stubbed || err != nil {
+		t.Errorf("iosNeedsStubs: %v, %v", stubbed, err)
+	}
+	info, err := appleBuildInfo(t.Context(), iOS, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]any{"DTPlatformVersion": "26.4", "DTPlatformBuild": "23E237", "DTSDKName": "iphoneos26.4", "DTSDKBuild": "23E237"} {
+		if info[key] != want {
+			t.Errorf("%s = %v, want %v", key, info[key], want)
+		}
+	}
+	if info["DTXcode"] != nil {
+		t.Errorf("build info %v names Xcode", info)
+	}
+
+	t.Setenv("SDKROOT", fakeIOSSDK(t, "iphonesimulator26.4", "26.4", "23E237"))
+	if _, err := iosEnv(t.Context(), iOS, false); err == nil {
+		t.Error("iosEnv took a simulator's SDK")
+	}
+}
+
+// With the iPhoneOS SDK in SDKROOT an app and its extensions link against it, without stubs, and name its version.
+func TestIOSAppLinksWithSDK(t *testing.T) {
+	fullmatrix.Needs(t, "ios/arm64")
+	setMacHost(t, false)
+	sdk, err := sdkRootIOS()
+	if sdk == nil || err != nil {
+		t.Skipf("SDKROOT names no iPhoneOS SDK: %v", err)
+	}
+	if _, err := findIOSClang(t.Context()); err != nil {
+		t.Skip(err)
+	}
+	p := ghosttyProject(t, false)
+	p.Apple.ShareTypes = []string{"public.url"}
+	app, err := buildIOSApp(t.Context(), p, iOS, t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(p.Dir, ".nsgo", "ios-stubs")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the build wrote stubs: %v", err)
+	}
+	version, _ := appleVersion(sdk.version)
+	for _, file := range []string{p.Name, "PlugIns/NSGoShare.appex/" + shareExecutable} {
+		f, err := macho.Open(filepath.Join(app, filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		var got uint32
+		for _, load := range f.Loads {
+			if raw := load.Raw(); f.ByteOrder.Uint32(raw) == machoBuildVersion {
+				got = f.ByteOrder.Uint32(raw[16:])
+			}
+		}
+		if want := version[0]<<16 | version[1]<<8 | version[2]; got != want {
+			t.Errorf("%s names the SDK %x, want %x", file, got, want)
+		}
+	}
+	info := readPlist(t, filepath.Join(app, "Info.plist"))
+	if info["DTSDKName"] != sdk.name || info["DTSDKBuild"] != sdk.build {
+		t.Errorf("Info.plist names the SDK %v %v, want %s %s", info["DTSDKName"], info["DTSDKBuild"], sdk.name, sdk.build)
 	}
 }

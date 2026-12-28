@@ -49,9 +49,9 @@ sudo apt install clang lld  # Ubuntu 24.04 或 Debian 13
 nsgo build -target ios
 ```
 
-`nsgo doctor` 会说明还缺什么。分享扩展和键盘还需要 binutils 的 `ar`，Ubuntu 和 Debian 安装 clang 时会一并装上。要把包装到设备上，请[用 rcodesign 签名](signing.md#在-linux-上为-ios-包签名)。以下工作仍需要装有 Xcode 的 Mac：
+`nsgo doctor` 会说明还缺什么。分享扩展和键盘还需要 binutils 的 `ar`，Ubuntu 和 Debian 安装 clang 时会一并装上。要把包装到设备上，请[用 rcodesign 签名](signing.md#在-linux-上为-ios-包签名)。`SDKROOT` 指向 iPhoneOS SDK 时（例如从 Mac 的 Xcode 中拷出的 SDK），构建会针对它编译和链接，`Info.plist` 也会写明这个 SDK。以下工作仍需要装有 Xcode 的 Mac：
 
-- 构建带应用内购买、年龄范围、小组件、实时活动或资源包的应用，或用到自带 C 代码的包的应用
+- 构建带应用内购买、年龄范围、小组件、实时活动或资源包的应用，或在没有 `SDKROOT` 时用到自带 C 代码的包的应用
 - 编译 Icon Composer 的 `.icon`，所以还要设置 `icon.png` 或 `icon.svg`；以及启动画面的颜色和图片
 - 上传到 App Store，它要求由 Xcode 编译的图标
 - 为模拟器、tvOS 或 watchOS 构建，以及用 `nsgo dev` 运行应用

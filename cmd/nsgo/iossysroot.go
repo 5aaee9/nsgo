@@ -8,6 +8,7 @@ import (
 	"embed"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,7 +23,7 @@ import (
 	"strings"
 )
 
-// Go links iOS only through a C toolchain (iosEnv), which on a Mac is Xcode's. On Linux it is LLVM's clang and ld64.lld, and this file is what they take in place of the iOS SDK, which Apple licenses for Macs alone. An app needs little of one, as NSGo has no C: declarations for the C files of Go's runtime/cgo, which iossysroot holds, and the names of the system functions Go files import, which their sources give (iosImports).
+// Go links iOS only through a C toolchain (iosEnv), which on a Mac is Xcode's. On Linux it is LLVM's clang and ld64.lld, and this file is what they take in place of the iOS SDK, which Apple licenses for Macs alone. An app needs little of one, as NSGo has no C: declarations for the C files of Go's runtime/cgo, which iossysroot holds, and the names of the system functions Go files import, which their sources give (iosImports). An SDK that SDKROOT names replaces both (sdkRootIOS).
 
 // iosSysrootFiles are the headers, written for NSGo with only what runtime/cgo and the code cgo generates use of them.
 //
@@ -53,6 +54,56 @@ var iosLibraries = map[string][]string{
 // withXcode reports whether a build runs Xcode's tools: on a Mac, or when a test's runner stands in for them.
 func withXcode(ctx context.Context) bool { return macHost || hasCustomRunner(ctx) }
 
+// iosSDK is the iPhoneOS SDK a build without Xcode compiles and links against.
+type iosSDK struct {
+	path    string
+	name    string // CanonicalName, such as iphoneos27.3
+	version string
+	build   string // ProductBuildVersion, such as 24C60
+}
+
+// sdkRootIOS returns the iPhoneOS SDK the SDKROOT environment variable names, as it does for Apple's tools, or nil when it is unset.
+func sdkRootIOS() (*iosSDK, error) {
+	root := os.Getenv("SDKROOT")
+	if root == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(filepath.Join(root, "SDKSettings.json"))
+	if err != nil {
+		return nil, fmt.Errorf("SDKROOT names no SDK: %w", err)
+	}
+	var settings struct{ CanonicalName, Version string }
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return nil, fmt.Errorf("SDKROOT: SDKSettings.json: %w", err)
+	}
+	if _, ok := appleVersion(settings.Version); !ok || settings.CanonicalName != iOS.sdk+settings.Version {
+		return nil, fmt.Errorf("SDKROOT names the SDK %q, not an iPhoneOS SDK", settings.CanonicalName)
+	}
+	data, err = os.ReadFile(filepath.Join(root, "System", "Library", "CoreServices", "SystemVersion.plist"))
+	if err != nil {
+		return nil, fmt.Errorf("SDKROOT: %w", err)
+	}
+	plist, err := decodePlist(data)
+	if err != nil {
+		return nil, fmt.Errorf("SDKROOT: SystemVersion.plist: %w", err)
+	}
+	dict, _ := plist.(map[string]any)
+	build, _ := dict["ProductBuildVersion"].(string)
+	if build == "" {
+		return nil, errors.New("SDKROOT: SystemVersion.plist names no ProductBuildVersion")
+	}
+	return &iosSDK{path: root, name: settings.CanonicalName, version: settings.Version, build: build}, nil
+}
+
+// iosNeedsStubs reports whether a build links against the stubs of iosStubs: without Xcode, and without an SDK in SDKROOT.
+func iosNeedsStubs(ctx context.Context) (bool, error) {
+	if withXcode(ctx) {
+		return false, nil
+	}
+	sdk, err := sdkRootIOS()
+	return sdk == nil, err
+}
+
 // iosClangEnv is iosEnv without Xcode: for devices alone, as only a Mac runs the simulators.
 func iosClangEnv(ctx context.Context, sys *appleOS, simulator bool) ([]string, error) {
 	if sys.target != iOS.target || simulator {
@@ -62,12 +113,22 @@ func iosClangEnv(ctx context.Context, sys *appleOS, simulator bool) ([]string, e
 	if err != nil {
 		return nil, err
 	}
-	sysroot, err := iosSysroot()
+	// The linker named is unused where clang only compiles, and runtime/cgo's -Werror makes that warning an error.
+	flags := " -target " + sys.triple(false) + " -fuse-ld=lld -Qunused-arguments"
+	sdk, err := sdkRootIOS()
 	if err != nil {
 		return nil, err
 	}
-	// The linker named is unused where clang only compiles, and runtime/cgo's -Werror makes that warning an error.
-	flags := "-isysroot " + sysroot + " -target " + sys.triple(false) + " -fuse-ld=lld -Qunused-arguments"
+	if sdk != nil {
+		// clang tells an SDK's platform from its directory's name, which in the Nix store starts with a hash, and warns of a mismatch that -Werror makes an error.
+		flags = "-isysroot " + sdk.path + flags + " -Wno-incompatible-sysroot"
+	} else {
+		sysroot, err := iosSysroot()
+		if err != nil {
+			return nil, err
+		}
+		flags = "-isysroot " + sysroot + flags
+	}
 	return append([]string{"GOOS=ios", "GOARCH=arm64"}, appleCgoEnv(clang, flags)...), nil
 }
 
@@ -287,18 +348,26 @@ func iosImports(pkgs []licensePackage, files map[string]string) (map[string][]st
 	return imports, nil
 }
 
-// iosExtensionLinkArgs makes args, shareLinkArgs's for archive, ones that link an app extension without Xcode; with it they stay as they are. It writes what they name to tmp: the stubs for what the extension's package pkg imports, as go list finds it in dir with env, tags and overlay, which adds files, and the archive's objects, as ld64.lld up to LLVM 18 at least loads an archive only with an index, which GNU ar cannot make of objects for iOS.
+// iosExtensionLinkArgs makes args, shareLinkArgs's for archive, ones that link an app extension without Xcode; with it they stay as they are. It writes what they name to tmp: the stubs for what the extension's package pkg imports, as go list finds it in dir with env, tags and overlay, which adds files, unless SDKROOT names an SDK, and the archive's objects, as ld64.lld up to LLVM 18 at least loads an archive only with an index, which GNU ar cannot make of objects for iOS.
 func iosExtensionLinkArgs(ctx context.Context, tmp string, args []string, archive, dir string, env, tags []string, overlay, pkg string, files map[string]string) ([]string, error) {
 	if withXcode(ctx) {
 		return args, nil
 	}
-	pkgs, err := listLinkedPackages(ctx, "go", dir, append(os.Environ(), env...), tags, nil, overlay, []string{pkg}, "Dir,DepOnly,GoFiles,CgoFiles", "for an app extension")
+	stubbed, err := iosNeedsStubs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	stubs := filepath.Join(tmp, "stubs")
-	if err := writeIOSStubs(stubs, pkgs, files); err != nil {
-		return nil, err
+	var stubFlags []string
+	if stubbed {
+		pkgs, err := listLinkedPackages(ctx, "go", dir, append(os.Environ(), env...), tags, nil, overlay, []string{pkg}, "Dir,DepOnly,GoFiles,CgoFiles", "for an app extension")
+		if err != nil {
+			return nil, err
+		}
+		stubs := filepath.Join(tmp, "stubs")
+		if err := writeIOSStubs(stubs, pkgs, files); err != nil {
+			return nil, err
+		}
+		stubFlags = iosStubFlags(stubs)
 	}
 	objects, err := extractObjects(archive, tmp)
 	if err != nil {
@@ -312,7 +381,7 @@ func iosExtensionLinkArgs(ctx context.Context, tmp string, args []string, archiv
 			linked = append(linked, arg)
 		}
 	}
-	return append(linked, iosStubFlags(stubs)...), nil
+	return append(linked, stubFlags...), nil
 }
 
 // extractObjects writes the Mach-O objects in the ar archive at path to dir and returns their paths, in the archive's order.
