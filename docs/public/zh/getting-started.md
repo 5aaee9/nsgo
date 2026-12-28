@@ -17,7 +17,7 @@ order: 10
 | 为 x86_64 Android 模拟器构建 | Android NDK |
 | 在 Linux 上运行 | GTK 4.14 或更新版本、Pango 和 Cairo；网络图片需要 libsoup 3，网页视图需要 WebKitGTK 6.0，音频和视频需要 GStreamer 插件 |
 
-Windows 只需要 Go，它也能构建 Windows 和 Web 包。在 AppArmor 限制用户命名空间的 Linux 系统上，[WebKitGTK 需要 bubblewrap 配置](debugging.md#linux-网页视图)。
+Windows 只需要 Go，它也能构建 Windows 和 Web 包。Linux 装上 clang 和 lld 后还能构建 [iOS 包](building/index.md#在-linux-上构建-ios-包)。在 AppArmor 限制用户命名空间的 Linux 系统上，[WebKitGTK 需要 bubblewrap 配置](debugging.md#linux-网页视图)。
 
 ## 安装 nsgo
 

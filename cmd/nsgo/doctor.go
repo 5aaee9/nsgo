@@ -34,6 +34,8 @@ type machine struct {
 	goToolchain  string // go env GOTOOLCHAIN
 	pathGo       bool   // minGo's toolchain is on PATH, where GOTOOLCHAIN=path looks for it
 	xcode        string // Xcode's version
+	iosClang     string // the clang that links iOS apps on Linux
+	rcodesign    string // what signs iOS apps on Linux
 	sdks         map[string]bool
 	simulators   map[string]int // available simulators by OS, "iOS"
 	appleDevices map[string]int // paired devices by OS
@@ -189,6 +191,16 @@ func (m *machine) tools() []verdict {
 		} else {
 			out = append(out, elsewhere("no "+strings.Join(m.linuxLibs, ", ")+": Linux apps need GTK 4.14 or newer, Pango and Cairo"))
 		}
+		if m.iosClang != "" {
+			out = append(out, yes().with("clang and lld for iOS "+dim(m.iosClang)))
+		} else {
+			out = append(out, elsewhere(fmt.Sprintf("no clang with lld %d or newer: building iOS apps needs both", minIOSLLVM)))
+		}
+		if m.rcodesign != "" {
+			out = append(out, yes().with("signing iOS apps with rcodesign "+dim(m.rcodesign)))
+		} else {
+			out = append(out, elsewhere("no rcodesign: signing iOS apps needs it (https://github.com/indygreg/apple-platform-rs/releases)"))
+		}
 	}
 	if m.adb != "" {
 		var serials []string
@@ -243,11 +255,15 @@ func simulatorCounts(sims map[string]int) string {
 
 // build says whether this machine builds target's package.
 func (m *machine) build(target string) verdict {
-	if _, _, ok := appleOSOf(target); ok && m.goos != "darwin" {
+	onLinux := target == "ios" && m.goos == "linux"
+	if _, _, ok := appleOSOf(target); ok && m.goos != "darwin" && !onLinux {
 		return elsewhere("needs a Mac with Xcode")
 	}
 	if !m.goBuilds() {
 		return no("needs Go " + strings.TrimPrefix(minGo, "go"))
+	}
+	if onLinux {
+		return when(m.iosClang != "", fmt.Sprintf("needs clang with lld %d or newer", minIOSLLVM))
 	}
 	if sys, sim, ok := appleOSOf(target); ok {
 		switch {
@@ -370,6 +386,8 @@ func probe(ctx context.Context) *machine {
 	}
 	if m.goos == "linux" {
 		m.linuxLibs = missingLinuxLibs()
+		m.iosClang, _ = findIOSClang(ctx)
+		m.rcodesign, _ = exec.LookPath("rcodesign")
 	}
 	for _, mp := range miniProgramPlatforms {
 		m.miniTools[mp.name] = canOpenMiniProgram(mp)

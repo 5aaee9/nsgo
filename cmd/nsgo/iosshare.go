@@ -118,7 +118,11 @@ func addIOSShare(ctx context.Context, p *project, app string, env []string, simu
 		return fmt.Errorf("the share extension needs CC in the build environment")
 	}
 	executable := filepath.Join(appex, shareExecutable)
-	if err := run(ctx, cc[0], shareLinkArgs(cc[1:], archive, executable)...); err != nil {
+	args, err := iosExtensionLinkArgs(ctx, dir, shareLinkArgs(cc[1:], archive, executable), archive, p.Dir, env, nil, "", source, nil)
+	if err != nil {
+		return err
+	}
+	if err := run(ctx, cc[0], args...); err != nil {
 		return err
 	}
 	if err := checkShareEntry(executable); err != nil {
@@ -204,7 +208,7 @@ func signIOSShare(ctx context.Context, p *project, app, identity string) error {
 		return err
 	}
 	defer os.Remove(ents)
-	return run(ctx, "codesign", "--force", "--sign", identity, "--entitlements", ents, "--generate-entitlement-der", appex)
+	return signDeviceBundle(ctx, appex, identity, ents)
 }
 
 // iosSigningExtension describes an already-built extension Xcode signs and embeds as a separate target when running an app on a physical device.
@@ -243,12 +247,15 @@ const shareEntry = "_NSExtensionMain"
 // shareLinkArgs are clang's arguments that link the Go archive into the extension's executable: the whole archive, as nothing else refers to it and its initializer starts Go's runtime, with NSExtensionMain as the entry point and only the APIs an app extension may use. The frameworks are what Go's runtime and net link (iosLinked); Go's runtime objects target a newer OS than the minimum, a warning -w silences.
 func shareLinkArgs(flags []string, archive, out string) []string {
 	args := append(slices.Clone(flags), "-fapplication-extension", "-Wl,-application_extension", "-Wl,-e,"+shareEntry,
-		"-Wl,-force_load,"+archive, "-Wl,-dead_strip", "-Wl,-x", "-Wl,-w", "-lresolv", "-o", out)
+		forceLoad(archive), "-Wl,-dead_strip", "-Wl,-x", "-Wl,-w", "-lresolv", "-o", out)
 	for _, f := range iosLinked {
 		args = append(args, "-framework", f)
 	}
 	return args
 }
+
+// forceLoad is clang's argument that links all of archive.
+func forceLoad(archive string) string { return "-Wl,-force_load," + archive }
 
 // checkShareEntry fails unless the executable's entry point (LC_MAIN) is the stub of NSExtensionMain, so a build App Store Connect would reject stops here.
 func checkShareEntry(path string) error {

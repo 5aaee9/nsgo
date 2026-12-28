@@ -147,14 +147,8 @@ func addPackageFramework(ctx context.Context, p *project, library nativeLibrary,
 	if err := copyNativeLibrary(source, binary, library.SHA256); err != nil {
 		return err
 	}
-	if fat, err := macho.OpenFat(binary); err == nil {
-		multiple := len(fat.Arches) > 1
-		fat.Close()
-		if multiple {
-			if err := run(ctx, "lipo", "-thin", "arm64", binary, "-output", binary); err != nil {
-				return err
-			}
-		}
+	if err := thinToARM64(binary); err != nil {
+		return err
 	}
 	plist := encodePlist(map[string]any{
 		"CFBundleExecutable":         name,
@@ -265,6 +259,71 @@ func checkFramework(path string, sys *appleOS, simulator bool, name, minimum str
 		}
 	}
 	return nil
+}
+
+// thinToARM64 leaves only the plain arm64 slice of the universal Mach-O file at path, as lipo -thin arm64 does; a file that is not universal stays as it is.
+func thinToARM64(path string) error {
+	fat, err := macho.OpenFat(path)
+	if err != nil {
+		return nil
+	}
+	defer fat.Close()
+	i := slices.IndexFunc(fat.Arches, func(arch macho.FatArch) bool {
+		return arch.Cpu == macho.CpuArm64 && arch.SubCpu&machoSubtypeMask == 0
+	})
+	if i < 0 {
+		return fmt.Errorf("%s has no arm64 slice", filepath.Base(path))
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	arch := fat.Arches[i]
+	return os.WriteFile(path, data[arch.Offset:arch.Offset+arch.Size], 0o755)
+}
+
+// setInstallName makes name the install name of the thin 64-bit Mach-O library at path, as install_name_tool -id does: it writes the load command that holds it anew and moves those after it, in the room linkers leave between them and the first section.
+func setInstallName(path, name string) error {
+	f, err := macho.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	const header = 32 // mach_header_64
+	room := -1
+	for _, s := range f.Sections {
+		if end := int(s.Offset); end != 0 && (room < 0 || end-header < room) {
+			room = end - header
+		}
+	}
+	var commands []byte
+	found := false
+	for _, load := range f.Loads {
+		raw := load.Raw()
+		if len(raw) >= 24 && f.ByteOrder.Uint32(raw) == machoIDDylib {
+			found = true
+			// The name follows the command's fields, ended by a zero and padded with more to eight bytes.
+			raw = append(slices.Clone(raw[:24]), name...)
+			raw = append(raw, make([]byte, 8-len(name)%8)...)
+			f.ByteOrder.PutUint32(raw[4:], uint32(len(raw)))
+			f.ByteOrder.PutUint32(raw[8:], 24)
+		}
+		commands = append(commands, raw...)
+	}
+	if f.Magic != macho.Magic64 || !found {
+		return fmt.Errorf("%s is no 64-bit Mach-O library", filepath.Base(path))
+	}
+	if len(commands) > room {
+		return fmt.Errorf("%s has no room for the install name %s", filepath.Base(path), name)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	clear(data[header : header+int(f.Cmdsz)])
+	copy(data[header:], commands)
+	f.ByteOrder.PutUint32(data[20:], uint32(len(commands))) // sizeofcmds
+	return os.WriteFile(path, data, 0o755)
 }
 
 // loadString is the string a load command names by the lc_str offset at its eighth byte, past the command's fixed part of size bytes: 24 for a dylib_command, 12 for an rpath_command.

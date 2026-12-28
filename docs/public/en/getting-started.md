@@ -17,7 +17,7 @@ You need [Go](https://go.dev/dl/) 1.27.5 or later. Every target builds from a Ma
 | Build for the x86_64 Android emulator | An Android NDK |
 | Run on Linux | GTK 4.14 or newer, Pango and Cairo; libsoup 3 for network images, WebKitGTK 6.0 for web views and GStreamer plug-ins for audio and video |
 
-Windows needs Go alone, and also builds the Windows and web packages. On Linux systems with AppArmor user namespace restrictions, [WebKitGTK needs a bubblewrap profile](debugging.md#linux-web-views).
+Windows needs Go alone, and also builds the Windows and web packages. Linux also builds [iOS packages](building/index.md#ios-on-linux), with clang and lld. On Linux systems with AppArmor user namespace restrictions, [WebKitGTK needs a bubblewrap profile](debugging.md#linux-web-views).
 
 ## Install nsgo
 

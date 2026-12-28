@@ -10,9 +10,11 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -870,5 +872,89 @@ func TestWriteMacIconMissingActoolNeedsFallback(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(resources, "AppIcon.icns")); !os.IsNotExist(err) {
 		t.Errorf("fallback icon exists: %v", err)
+	}
+}
+
+// Without Xcode's actool an iOS app's icon is image files its Info.plist names, for the devices the app supports.
+func TestIOSIconFilesWithoutActool(t *testing.T) {
+	setMacHost(t, false)
+	dir := t.TempDir()
+	writeTestIconPNG(t, filepath.Join(dir, "Icon.png"))
+	composed := filepath.Join(dir, "AppIcon.icon")
+	if err := os.Mkdir(composed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const iphone2x, iphone3x, ipad, ipadPro = "AppIcon60x60@2x.png", "AppIcon60x60@3x.png", "AppIcon76x76@2x~ipad.png", "AppIcon83.5x83.5@2x~ipad.png"
+	for _, tc := range []struct {
+		name    string
+		png     string
+		apple   string
+		idioms  []string
+		sizes   map[string]int
+		plist   map[string][]any
+		warning string
+		err     string
+	}{
+		{name: "iPhone and iPad", png: "Icon.png", idioms: []string{"iphone", "ipad"},
+			sizes: map[string]int{iphone2x: 120, iphone3x: 180, ipad: 152, ipadPro: 167},
+			plist: map[string][]any{"CFBundleIcons": {"AppIcon60x60"}, "CFBundleIcons~ipad": {"AppIcon60x60", "AppIcon76x76", "AppIcon83.5x83.5"}}},
+		{name: "iPhone", png: "Icon.png", idioms: []string{"iphone"},
+			sizes: map[string]int{iphone2x: 120, iphone3x: 180}, plist: map[string][]any{"CFBundleIcons": {"AppIcon60x60"}}},
+		{name: "Icon Composer beside a PNG", png: "Icon.png", apple: composed, idioms: []string{"iphone"},
+			sizes: map[string]int{iphone2x: 120, iphone3x: 180}, plist: map[string][]any{"CFBundleIcons": {"AppIcon60x60"}}, warning: "Icon.png instead of"},
+		{name: "Icon Composer alone", apple: composed, idioms: []string{"iphone"}, err: "provide a PNG or SVG icon"},
+		{name: "none", idioms: []string{"iphone"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &project{}
+			if tc.png != "" {
+				p.Icon.PNG = filepath.Join(dir, tc.png)
+			}
+			p.Icon.Apple = tc.apple
+			app := t.TempDir()
+			warnings := beginWarningCapture()
+			entries, err := writeIOSIconFiles(t.Context(), p, app, tc.idioms)
+			warned := strings.Join(warnings(), "\n")
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("error %v, want %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (warned != "") != (tc.warning != "") || !strings.Contains(warned, tc.warning) {
+				t.Errorf("warned %q, want %q", warned, tc.warning)
+			}
+			sizes := map[string]int{}
+			files, _ := filepath.Glob(filepath.Join(app, "*"))
+			for _, file := range files {
+				f, err := os.Open(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				config, err := png.DecodeConfig(f)
+				f.Close()
+				if err != nil || config.Width != config.Height {
+					t.Errorf("%s: %v, %dx%d", filepath.Base(file), err, config.Width, config.Height)
+				}
+				sizes[filepath.Base(file)] = config.Width
+			}
+			if !maps.Equal(sizes, tc.sizes) {
+				t.Errorf("files %v, want %v", sizes, tc.sizes)
+			}
+			decoded, err := decodePlist([]byte("<plist><dict>" + entries + "</dict></plist>"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			names := map[string][]any{}
+			for key, icons := range decoded.(map[string]any) {
+				names[key] = icons.(map[string]any)["CFBundlePrimaryIcon"].(map[string]any)["CFBundleIconFiles"].([]any)
+			}
+			if !maps.EqualFunc(names, tc.plist, slices.Equal) {
+				t.Errorf("Info.plist names %v, want %v", names, tc.plist)
+			}
+		})
 	}
 }

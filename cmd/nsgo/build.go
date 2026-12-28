@@ -749,6 +749,8 @@ type buildExtra struct {
 	files map[string]string
 	// target is NSGo's name of what the build is for, such as ios_simulator, whose native libraries the linked packages' nsgo-natives.yaml give (nativeTarget); empty takes none.
 	target string
+	// iosStubs is the directory the stubs of the iOS libraries the build links are written to (writeIOSStubs); empty with Xcode, whose SDK has them.
+	iosStubs string
 }
 
 // goBuildWith is goBuild with extra's flags, tags and files, and what the
@@ -910,6 +912,17 @@ func goBuildCommand(ctx context.Context, p *project, out string, env []string, e
 			if p.devClient && !p.Release && !p.testBinary {
 				p.devListedPackages = listed
 				p.devListedKey = listKey
+			}
+		}
+	}
+	if extra.iosStubs != "" {
+		if err := writeIOSStubs(extra.iosStubs, listed, files); err != nil {
+			done()
+			return nil, nil, err
+		}
+		for _, pkg := range listed {
+			if len(pkg.CgoFiles) > 0 && !pkg.Standard {
+				warnIn(ctx, "%s has C code, and the iOS SDK's headers come only with Xcode: if it does not compile, build for iOS on a Mac", pkg.ImportPath)
 			}
 		}
 	}

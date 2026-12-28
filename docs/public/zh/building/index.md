@@ -40,6 +40,22 @@ nsgo build
 
 Web 构建包含预压缩的 `.wasm.br` 和 `.wasm.gz`；怎样提供它们见[发布 Web 应用](../web.md)。
 
+## 在 Linux 上构建 iOS 包
+
+Linux 也能构建 iOS 包，用 LLVM 16 或更新版本的 clang 和 lld 代替 Xcode：
+
+```sh
+sudo apt install clang lld  # Ubuntu 24.04 或 Debian 13
+nsgo build -target ios
+```
+
+`nsgo doctor` 会说明还缺什么。分享扩展和键盘还需要 binutils 的 `ar`，Ubuntu 和 Debian 安装 clang 时会一并装上。要把包装到设备上，请[用 rcodesign 签名](signing.md#在-linux-上为-ios-包签名)。以下工作仍需要装有 Xcode 的 Mac：
+
+- 构建带应用内购买、年龄范围、小组件、实时活动或资源包的应用，或用到自带 C 代码的包的应用
+- 编译 Icon Composer 的 `.icon`，所以还要设置 `icon.png` 或 `icon.svg`；以及启动画面的颜色和图片
+- 上传到 App Store，它要求由 Xcode 编译的图标
+- 为模拟器、tvOS 或 watchOS 构建，以及用 `nsgo dev` 运行应用
+
 ## 固定的打包下载
 
 `nsgo fetch -target linux_x64,macos_arm64,windows_x64` 列出 `build` 打包时要下载的文件，以及它们的 URL 和校验和。离线 CI 中，把它们放进一个目录，并让 `NSGO_DOWNLOADS_DIR` 指向它。这不包括 Go 模块和[库的原生文件](../libraries.md#go-包中的原生库)。

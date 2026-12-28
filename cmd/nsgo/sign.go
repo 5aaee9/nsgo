@@ -554,7 +554,14 @@ func signForStore(ctx context.Context, p *project, sys *appleOS, app string) err
 		return err
 	}
 	identity := p.Sign.Identity
-	if identity == "" {
+	if !withXcode(ctx) {
+		// sign.identity names one in a Mac's keychain.
+		key, err := appleSigningKey(profileCertSHA1s(profile))
+		if err != nil {
+			return err
+		}
+		identity = certSHA1Hex(key.Cert.Raw)
+	} else if identity == "" {
 		if identity, err = profileIdentity(ctx, profile); err != nil {
 			return err
 		}
@@ -589,7 +596,7 @@ func signForStore(ctx context.Context, p *project, sys *appleOS, app string) err
 	if err := signIOSAssetDownloader(ctx, p, app, identity); err != nil {
 		return err
 	}
-	return run(ctx, "codesign", "--force", "--sign", identity, "--entitlements", ents, "--generate-entitlement-der", app)
+	return signDeviceBundle(ctx, app, identity, ents)
 }
 
 // signInWithAppleEntitlement is the entitlement Sign in with Apple needs, and its one value.

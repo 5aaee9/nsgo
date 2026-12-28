@@ -316,6 +316,105 @@ func TestPackageFrameworksVersion1Unchanged(t *testing.T) {
 	}
 }
 
+// installName is the install name of the Mach-O library at path.
+func installName(t *testing.T, path string) string {
+	t.Helper()
+	f, err := macho.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, load := range f.Loads {
+		if raw := load.Raw(); f.ByteOrder.Uint32(raw) == machoIDDylib {
+			return loadString(f.ByteOrder, raw, 24)
+		}
+	}
+	t.Fatalf("%s has no install name", path)
+	return ""
+}
+
+func TestThinToARM64(t *testing.T) {
+	arm := frameworkMachO(2, "15.0", "@rpath/Fixture.framework/Fixture")
+	intel, arm64e := slices.Clone(arm), slices.Clone(arm)
+	binary.LittleEndian.PutUint32(intel[4:], uint32(macho.CpuAmd64))
+	binary.LittleEndian.PutUint32(arm64e[8:], 2)
+	path := filepath.Join(t.TempDir(), "Fixture")
+	for _, tc := range []struct {
+		name       string
+		data, want []byte
+	}{
+		{"universal", fatMachO(intel, arm64e, arm), arm},
+		{"thin", arm, arm},
+		{"no arm64", fatMachO(intel, arm64e), nil},
+	} {
+		if err := os.WriteFile(path, tc.data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		err := thinToARM64(path)
+		if tc.want == nil {
+			if err == nil || !strings.Contains(err.Error(), "Fixture has no arm64 slice") {
+				t.Errorf("%s: %v", tc.name, err)
+			}
+			continue
+		}
+		if got, readErr := os.ReadFile(path); err != nil || readErr != nil || !bytes.Equal(got, tc.want) {
+			t.Errorf("%s: %v, %v: %d bytes, want the arm64 slice's %d", tc.name, err, readErr, len(got), len(tc.want))
+		}
+	}
+}
+
+// The terminal's library, which has the name it was built with, takes its framework's, and keeps everything else.
+func TestSetInstallName(t *testing.T) {
+	source := filepath.Join("..", "..", "base", "terminal", "internal", "library", "lib", "ios-arm64", "libghostty-vt.dylib")
+	path := filepath.Join(t.TempDir(), "GhosttyVT")
+	if err := copyLibrary(source, path); err != nil {
+		t.Fatal(err)
+	}
+	// rest is each load command but the install name's, and the contents of the sections.
+	rest := func(path string) (loads, sections [][]byte) {
+		f, err := macho.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		for _, load := range f.Loads {
+			if raw := load.Raw(); f.ByteOrder.Uint32(raw) != machoIDDylib {
+				loads = append(loads, slices.Clone(raw))
+			}
+		}
+		for _, s := range f.Sections {
+			if s.Offset == 0 {
+				continue
+			}
+			data, err := s.Data()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sections = append(sections, data)
+		}
+		return loads, sections
+	}
+	loads, sections := rest(source)
+	for _, name := range []string{"@rpath/GhosttyVT.framework/GhosttyVT", "a", "@rpath/" + strings.Repeat("long", 40)} {
+		if err := setInstallName(path, name); err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		if got := installName(t, path); got != name {
+			t.Errorf("the install name is %q, want %q", got, name)
+		}
+		gotLoads, gotSections := rest(path)
+		if !slices.EqualFunc(gotLoads, loads, bytes.Equal) || !slices.EqualFunc(gotSections, sections, bytes.Equal) {
+			t.Errorf("%q: the library changed beyond its install name", name)
+		}
+	}
+	if err := setInstallName(path, strings.Repeat("long", 1<<14)); err == nil || !strings.Contains(err.Error(), "has no room for the install name") {
+		t.Errorf("a name with no room: %v", err)
+	}
+	if got := installName(t, path); !strings.HasPrefix(got, "@rpath/long") {
+		t.Errorf("a refused name changed the library's to %q", got)
+	}
+}
+
 // setMacHost makes the test's nsgo run on a Mac, or not, as mac says.
 func setMacHost(t *testing.T, mac bool) {
 	previous := macHost

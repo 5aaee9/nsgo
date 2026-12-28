@@ -110,7 +110,7 @@ func addIOSFrameworks(ctx context.Context, p *project, sys *appleOS, app string,
 	if err := copyLibrary(lib, binary); err != nil {
 		return err
 	}
-	if err := run(ctx, "install_name_tool", "-id", "@rpath/"+ghosttyFramework+"/GhosttyVT", binary); err != nil {
+	if err := setInstallName(binary, "@rpath/"+ghosttyFramework+"/GhosttyVT"); err != nil {
 		return err
 	}
 	plist := `<?xml version="1.0" encoding="UTF-8"?>
@@ -142,7 +142,7 @@ func addIOSFrameworks(ctx context.Context, p *project, sys *appleOS, app string,
 func signFrameworks(ctx context.Context, app, identity string) error {
 	fws, _ := filepath.Glob(filepath.Join(app, "Frameworks", "*.framework"))
 	for _, fw := range fws {
-		if err := run(ctx, "codesign", "--force", "--sign", identity, fw); err != nil {
+		if err := signDeviceBundle(ctx, fw, identity, ""); err != nil {
 			return err
 		}
 	}
