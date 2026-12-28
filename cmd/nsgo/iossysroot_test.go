@@ -380,6 +380,30 @@ func TestIOSSwiftPartsNeedXcode(t *testing.T) {
 	}
 }
 
+// Without Xcode the same app gives the same executable each time, wherever its directory is.
+func TestIOSAppReproducibleWithoutXcode(t *testing.T) {
+	fullmatrix.Needs(t, "ios/arm64")
+	setMacHost(t, false)
+	if _, err := findIOSClang(t.Context()); err != nil {
+		t.Skip(err)
+	}
+	var builds [2][]byte
+	for i := range builds {
+		p := ghosttyProject(t, false)
+		p.Release = true
+		app, err := buildIOSApp(t.Context(), p, iOS, t.TempDir(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if builds[i], err = os.ReadFile(filepath.Join(app, p.Name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !bytes.Equal(builds[0], builds[1]) {
+		t.Error("two builds of one app differ")
+	}
+}
+
 // Without Xcode an app links, with a share extension, a keyboard and the terminal's framework, against the libraries it links with Xcode.
 func TestIOSAppLinksWithoutXcode(t *testing.T) {
 	fullmatrix.Needs(t, "ios/arm64")
