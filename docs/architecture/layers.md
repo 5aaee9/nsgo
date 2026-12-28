@@ -125,6 +125,7 @@ nsgo
 │   ├── internal/appcast                 Appcast XML and build ordering shared by the tool and runtime
 │   ├── internal/appdirs                 Standard per-OS app directory paths shared by core and internal/engine
 │   ├── internal/appstartup              Packaged startup identities shared by the tool and runtime
+│   ├── internal/appgroup                The app group an Apple bundle's signature grants, sideloaded or not
 │   ├── internal/processstart            Process launch timestamp, with no backend dependency
 │   ├── internal/syslocale               The user's locale, shared by core and the backends, with no backend dependency
 │   ├── internal/syswait                 Bounded waits for system services that can hang, and when the process's apps end
@@ -291,7 +292,7 @@ Backends exchange view and service messages with `core` through the engine, so `
 - `SystemFontLister`, which the Apple, Linux and Windows backends set, lets `core.SystemFonts` enumerate installed font families without a surface.
 - `UpdateDownload` lets `core.DownloadUpdate` use the platform HTTP client without a surface. It verifies and stages the package before installation is requested through the engine. A host answers one app's downloads through `core.RootOptions.UpdateDownload` instead, as `nsgotest` does.
 
-Portable packages build unchanged for every target, with no purego, `syscall` or `unsafe`: `core`, `core/internal/*`, `base` but for `base/terminal`, `ui`, `i18n`, `internal/icumsg`, `mobile`, `web`, `audio`, `devtools`, `devtools/locales`, `desktop`, `icons`, `image/svg`, `nsgotest`, `internal/automation`, `internal/brotli`, `internal/driver`, `internal/appdirs`, `internal/appstartup`, `internal/keystroke`, `internal/mimeinfo`, `internal/layout`, `internal/colorspace`, `internal/tailwind`, `internal/testhost`, the shader compilers and `internal/engine`. No package has cgo files or hand-written C.
+Portable packages build unchanged for every target, with no purego, `syscall` or `unsafe`: `core`, `core/internal/*`, `base` but for `base/terminal`, `ui`, `i18n`, `internal/icumsg`, `mobile`, `web`, `audio`, `devtools`, `devtools/locales`, `desktop`, `icons`, `image/svg`, `nsgotest`, `internal/automation`, `internal/brotli`, `internal/driver`, `internal/appdirs`, `internal/appgroup`, `internal/appstartup`, `internal/keystroke`, `internal/mimeinfo`, `internal/layout`, `internal/colorspace`, `internal/tailwind`, `internal/testhost`, the shader compilers and `internal/engine`. No package has cgo files or hand-written C.
 
 ## Backends
 

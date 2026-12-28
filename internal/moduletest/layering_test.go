@@ -45,7 +45,7 @@ var layers = []struct {
 	// Widgets take core's colors, edges and fonts, and reach WidgetKit
 	// through the files and the library the tool's extension shares, and
 	// Android's runtime through the driver's Live Updates.
-	{"widget", []string{"core", "internal/driver"}},
+	{"widget", []string{"core", "internal/appgroup", "internal/driver"}},
 	// Server-side Game Center and Play Games identity proof verification uses the standard library alone so servers can import it without UI or platform packages.
 	{"gameservices/verify", nil},
 	// Platform game services reach GameKit through purego and objcblock on Apple platforms, Android's runtime through the driver's game services channel, and nsgotest's per-app fake through core.
@@ -83,6 +83,7 @@ var layers = []struct {
 	{"internal/tailwind", nil},
 	{"internal/appdirs", nil},
 	{"internal/appstartup", nil},
+	{"internal/appgroup", nil},
 	{"internal/appcast", nil},
 	{"internal/processstart", nil},
 	// The user's locale comes from Foundation through purego on Apple platforms, kernel32 through syscall on Windows and navigator on the web, so core answers it in a process that links no backend.
@@ -154,7 +155,7 @@ var layers = []struct {
 	{"internal/platform/privacy", []string{"internal/driver", "internal/platform/objcblock"}},
 	{"internal/platform/queue", []string{"internal/driver"}},
 	{"internal/platform/scrollbar", []string{"internal/driver"}},
-	{"internal/platform/shareinbox", []string{"internal/driver", "internal/platform/objcblock"}},
+	{"internal/platform/shareinbox", []string{"internal/appgroup", "internal/driver", "internal/platform/objcblock"}},
 	{"internal/platform/speechd", []string{"internal/driver"}},
 	{"internal/platform/textselect", []string{"internal/driver", "internal/platform/icu"}},
 	{"internal/platform/unixinstance", []string{"internal/driver", "internal/engine"}},
@@ -252,6 +253,7 @@ var diagnostics = "internal/logging"
 // platformShared is the code several backends share, with the shader
 // writers but not the compiler, which only the core links.
 var platformShared = []string{
+	"internal/appgroup",
 	"internal/appstartup",
 	"internal/exif",
 	"internal/imageframes",
@@ -270,7 +272,7 @@ var owned = map[string][]string{
 
 // portable lists the packages that build unchanged for every target: no
 // purego, syscall or unsafe.
-var portable = []string{"core", "core/internal/", "attest/appattest", "geometry", "internal/geometry", "internal/automation", "internal/appcast", "internal/appdirs", "internal/appstartup", "internal/brotli", "internal/colorspace", "internal/dev/locales", "internal/driver", "internal/exif", "internal/imageframes", "internal/keystroke", "internal/mimeinfo", "internal/layout", "internal/shader", "internal/shader/wgsl", "internal/shaderir/", "internal/tailwind", "internal/engine",
+var portable = []string{"core", "core/internal/", "attest/appattest", "geometry", "internal/geometry", "internal/automation", "internal/appcast", "internal/appdirs", "internal/appgroup", "internal/appstartup", "internal/brotli", "internal/colorspace", "internal/dev/locales", "internal/driver", "internal/exif", "internal/imageframes", "internal/keystroke", "internal/mimeinfo", "internal/layout", "internal/shader", "internal/shader/wgsl", "internal/shaderir/", "internal/tailwind", "internal/engine",
 	"internal/testhost", "internal/cldr", "internal/icumsg", "project", "targets", "base/", "ui/", "i18n", "keyboard", "mobile", "web", "audio", "devtools", "devtools/locales", "gameservices/verify", "gpu", "desktop", "desktop/locales", "icons/", "image/svg", "nsgotest", "updater", "updater/locales", "updater/updatekey", "internal/updatemanifest", "internal/updatepatch"}
 
 // unportable are the packages among portable's that reach the system: the

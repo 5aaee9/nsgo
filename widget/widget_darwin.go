@@ -13,6 +13,8 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+
+	"github.com/nsgo-dev/nsgo/internal/appgroup"
 )
 
 // publish writes the timeline of a kind, or of a configuration of it, where the widget extension reads it and asks WidgetKit to reload the kind.
@@ -99,6 +101,15 @@ func load() {
 		withPool(func() {
 			bundle := send(class("NSBundle"), "mainBundle")
 			group := goString(send(bundle, "objectForInfoDictionaryKey:", nsString(appGroupKey)))
+			if group != "" {
+				var provisioned []string
+				if list := send(bundle, "objectForInfoDictionaryKey:", nsString(appgroup.ProvisionedKey)); list != 0 && send(list, "isKindOfClass:", uintptr(class("NSArray")))&0xff != 0 {
+					for i := range uintptr(send(list, "count")) {
+						provisioned = append(provisioned, goString(send(list, "objectAtIndex:", i)))
+					}
+				}
+				group = appgroup.Resolve(group, provisioned)
+			}
 			path := goString(send(bundle, "objectForInfoDictionaryKey:", nsString(widgetsPathKey)))
 			native.frameworks = goString(send(bundle, "privateFrameworksPath"))
 			native.activities = send(send(bundle, "objectForInfoDictionaryKey:", nsString(activitiesKey)), "boolValue")&0xff != 0

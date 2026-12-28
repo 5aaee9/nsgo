@@ -9,6 +9,8 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+
+	"github.com/nsgo-dev/nsgo/internal/appgroup"
 )
 
 const GroupKey = "NSGoShareAppGroup"
@@ -65,13 +67,28 @@ func Info(key string) objc.ID {
 	return objc.ID(objc.GetClass("NSBundle")).Send(objc.RegisterName("mainBundle")).Send(objc.RegisterName("objectForInfoDictionaryKey:"), String(key))
 }
 func GroupPath() string {
-	group := Info(GroupKey)
-	if group == 0 {
+	group := GoString(Info(GroupKey))
+	if group == "" {
 		return ""
 	}
+	group = appgroup.Resolve(group, provisionedGroups())
 	manager := objc.ID(objc.GetClass("NSFileManager")).Send(objc.RegisterName("defaultManager"))
-	url := manager.Send(objc.RegisterName("containerURLForSecurityApplicationGroupIdentifier:"), group)
+	url := manager.Send(objc.RegisterName("containerURLForSecurityApplicationGroupIdentifier:"), String(group))
 	return GoString(url.Send(objc.RegisterName("path")))
+}
+
+// provisionedGroups returns the bundle's appgroup.ProvisionedKey list.
+func provisionedGroups() []string {
+	list := Info(appgroup.ProvisionedKey)
+	if list == 0 || !objc.Send[bool](list, objc.RegisterName("isKindOfClass:"), objc.ID(objc.GetClass("NSArray"))) {
+		return nil
+	}
+	n := objc.Send[uint](list, objc.RegisterName("count"))
+	groups := make([]string, 0, n)
+	for i := range n {
+		groups = append(groups, GoString(list.Send(objc.RegisterName("objectAtIndex:"), i)))
+	}
+	return groups
 }
 func Notify() {
 	native()
