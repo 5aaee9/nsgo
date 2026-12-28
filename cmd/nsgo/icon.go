@@ -379,8 +379,25 @@ func writeIOSAssets(ctx context.Context, p *project, sys *appleOS, app string, s
 	}
 	_, idioms := p.appleDevices(sys)
 	if !withXcode(ctx) {
+		if p.Icon.AppleCatalog != "" {
+			return writeIOSCatalog(p, app, sdk, minimum, idioms)
+		}
 		return writeIOSIconFiles(ctx, p, app, idioms)
 	}
+	tmp, err := os.MkdirTemp("", "nsgo-assets-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	inputs, name, err := p.iosAssetInputs(tmp)
+	if err != nil || len(inputs) == 0 {
+		return "", err
+	}
+	return compileAssets(ctx, inputs, name, app, sdk, minimum, idioms)
+}
+
+// iosAssetInputs returns what actool compiles into an iPhone or iPad bundle's asset catalog, none when the app has no icon or launch screen, and the icon's name in it: the Icon Composer .icon, and a catalog written to tmp with the full-bleed shared icon, when there is no .icon, and the launch screen.
+func (p *project) iosAssetInputs(tmp string) ([]string, string, error) {
 	var inputs []string
 	var name string
 	var img image.Image
@@ -388,42 +405,30 @@ func writeIOSAssets(ctx context.Context, p *project, sys *appleOS, app string, s
 		inputs = append(inputs, p.Icon.Apple)
 		name = iconAssetName(p.Icon.Apple)
 	} else {
-		img, err = p.iconImage()
-		if err != nil {
-			return "", err
-		}
-		if img != nil {
-			img = fullBleedIcon(img)
+		var err error
+		if img, err = p.iconImage(); err != nil {
+			return nil, "", err
 		}
 	}
 	if img == nil && p.LaunchScreen == nil {
-		if len(inputs) == 0 {
-			return "", nil
-		}
-		return compileIcon(ctx, inputs[0], app, sdk, minimum, idioms)
+		return inputs, name, nil
 	}
-	tmp, err := os.MkdirTemp("", "nsgo-assets-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(tmp)
 	catalog := filepath.Join(tmp, "Assets.xcassets")
 	if img != nil {
 		name = "AppIcon"
 		if err := writeDir(filepath.Join(catalog, "AppIcon.appiconset"), map[string][]byte{
-			"Icon.png":      scaledPNG(img, 1024),
+			"Icon.png":      scaledPNG(fullBleedIcon(img), 1024),
 			"Contents.json": []byte(`{"images":[{"filename":"Icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"nsgo","version":1}}`),
 		}); err != nil {
-			return "", err
+			return nil, "", err
 		}
 	}
 	if p.LaunchScreen != nil {
 		if err := writeIOSLaunchCatalog(p.LaunchScreen, catalog); err != nil {
-			return "", err
+			return nil, "", err
 		}
 	}
-	inputs = append(inputs, catalog)
-	return compileAssets(ctx, inputs, name, app, sdk, minimum, idioms)
+	return append(inputs, catalog), name, nil
 }
 
 // iosIconFiles are an app icon's files without an asset catalog: the home screen's sizes in pixels, which iOS scales down for its other places, by the idiom of the devices that add them. Every app has the size a catalog holds, as iOS 26 and later give an icon their glass look only from a large image.
@@ -893,35 +898,16 @@ func compileAssets(ctx context.Context, inputs []string, name, out, platform, mi
 
 // compileAssetsWith is compileAssets for the actool whose version is already read.
 func compileAssetsWith(ctx context.Context, version string, inputs []string, name, out, platform, minimum string, idioms []string) (string, error) {
-	args := []string{"--platform", platform, "--minimum-deployment-target", minimum}
-	if name != "" {
-		args = append(args, "--app-icon", name)
-	}
-	for _, idiom := range idioms {
-		args = append(args, "--target-device", idiom)
-	}
-	sum := sha256.New()
-	fmt.Fprintf(sum, "%s\n%q\n", version, args)
-	for _, input := range inputs {
-		fmt.Fprintf(sum, "%q\n", filepath.Base(input))
-		err := filepath.WalkDir(input, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			data, err := os.ReadFile(path)
-			fmt.Fprintf(sum, "%q %d\n", strings.TrimPrefix(path, input), len(data))
-			sum.Write(data)
-			return err
-		})
-		if err != nil {
-			return "", err
-		}
+	args := actoolArgs(name, platform, minimum, idioms)
+	sum, err := assetsDigest(version, args, inputs)
+	if err != nil {
+		return "", err
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(cache, "nsgo", "icons", hex.EncodeToString(sum.Sum(nil)[:16]))
+	dir := filepath.Join(cache, "nsgo", "icons", hex.EncodeToString(sum[:16]))
 	if _, err := os.Stat(dir); err != nil {
 		if err := runActool(ctx, inputs, dir, args, name != ""); err != nil {
 			return "", err
@@ -935,8 +921,12 @@ func compileAssetsWith(ctx context.Context, version string, inputs []string, nam
 		}
 		plist = plistEntries(string(data))
 	}
-	files := filepath.Join(dir, "files")
-	return plist, filepath.WalkDir(files, func(path string, d fs.DirEntry, err error) error {
+	return plist, copyAssetFiles(filepath.Join(dir, "files"), out)
+}
+
+// copyAssetFiles copies the files actool wrote to files, the catalog and the icon's images, into out.
+func copyAssetFiles(files, out string) error {
+	return filepath.WalkDir(files, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -950,6 +940,52 @@ func compileAssetsWith(ctx context.Context, version string, inputs []string, nam
 		}
 		return os.WriteFile(target, data, 0o644)
 	})
+}
+
+// actoolArgs are actool's arguments that compile a catalog for platform's devices of idioms from minimum on, with the app icon name unless it is empty.
+func actoolArgs(name, platform, minimum string, idioms []string) []string {
+	args := []string{"--platform", platform, "--minimum-deployment-target", minimum}
+	if name != "" {
+		args = append(args, "--app-icon", name)
+	}
+	for _, idiom := range idioms {
+		args = append(args, "--target-device", idiom)
+	}
+	return args
+}
+
+// assetsDigest is the SHA-256 of what actool compiles with args from inputs, and of its version unless that is empty. Hidden files are left out: a Mac's .DS_Store is no part of a catalog, and other checkouts lack it.
+func assetsDigest(version string, args, inputs []string) ([]byte, error) {
+	sum := sha256.New()
+	if version != "" {
+		fmt.Fprintf(sum, "%s\n", version)
+	}
+	fmt.Fprintf(sum, "%q\n", args)
+	for _, input := range inputs {
+		fmt.Fprintf(sum, "%q\n", filepath.Base(input))
+		err := filepath.WalkDir(input, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if path != input && strings.HasPrefix(d.Name(), ".") {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			fmt.Fprintf(sum, "%q %d\n", filepath.ToSlash(strings.TrimPrefix(path, input)), len(data))
+			sum.Write(data)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return sum.Sum(nil), nil
 }
 
 // runActool compiles inputs into dir: the catalog and icon files in files, and the partial Info.plist naming the icon when present.

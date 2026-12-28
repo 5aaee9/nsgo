@@ -40,6 +40,7 @@ build:
 
 - `icon.png` 覆盖没有单独图标的所有目标。
 - `icon.apple` 接受 Icon Composer 的 `.icon`（Xcode 26）或 `.icns`。
+- `icon.apple_catalog` 指向一个目录，由 `nsgo icon` 在 Mac 上写入 Xcode 从图标和启动画面编译出的 iOS 资源目录（asset catalog）。没有 Xcode 的 iOS 构建（例如在 Linux 上）会打包它；图标、启动画面、设备或最低 iOS 版本改变后，这类构建会失败，直到重新运行 `nsgo icon`。
 - `icon.windows` 和 `icon.linux` 接受正方形 PNG。
 - `icon.tvos` 接受 `.brandassets` 或宽幅图片；`icon.watchos` 接受适合圆形的 `.icon` 或正方形 PNG。
 - `icon.android.foreground` 和 `background` 组成自适应图标：432 px 的图层，标志放在中央 264 px 内。`monochrome` 是 Android 13 着色用的形状。
@@ -129,6 +130,7 @@ build_number: 1         # CFBundleVersion 和 Android 的 versionCode；省略�
 # i18n: { dir: locales, source: en, coverage: warn }  # coverage: off 关闭依赖文案的翻译覆盖率警告
 icon:
   apple: assets/AppIcon.icon  # macOS、iOS 和 watchOS，或仅用于 macOS 的 .icns
+  apple_catalog: assets/AppIcon.catalog  # nsgo icon 编译好的 iOS 资源目录，供没有 Xcode 的 iOS 构建使用
   windows: assets/IconWindows.png  # 可选的 Windows 图标
   linux: assets/IconLinux.png      # 可选的 Linux 图标
   png: assets/Icon.png        # 其他所有目标

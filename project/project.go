@@ -247,6 +247,10 @@ type Icons struct {
 	// Apple is an Icon Composer .icon for macOS, iOS and an Apple Watch without
 	// an icon of its own, or an .icns for macOS.
 	Apple string `yaml:"apple"`
+	// AppleCatalog is the folder nsgo icon writes on a Mac: the asset catalog
+	// Xcode's actool compiles from the iOS app's icon and launch screen, which
+	// iOS builds without actool, such as on Linux, take in its place.
+	AppleCatalog string `yaml:"apple_catalog"`
 	// PNG is the shared square-image fallback for targets without their own
 	// artwork, including Apple targets Apple does not cover. It accepts PNG or SVG.
 	PNG string `yaml:"png"`

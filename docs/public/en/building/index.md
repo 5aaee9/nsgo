@@ -52,8 +52,8 @@ nsgo build -target ios
 `nsgo doctor` tells what is missing. A share extension or a keyboard also needs `ar` of binutils, which Ubuntu and Debian install with clang. To install the package on devices, [sign it with rcodesign](signing.md#sign-ios-packages-on-linux). With `SDKROOT` naming an iPhoneOS SDK, such as one copied from a Mac's Xcode, the build compiles and links against it, and `Info.plist` names that SDK. It takes a Mac with Xcode to:
 
 - build an app with in-app purchases, age ranges, widgets, Live Activities or asset packs, or, without `SDKROOT`, with a package that has C code of its own
-- compile an Icon Composer `.icon`, so set `icon.png` or `icon.svg` too, and give the launch screen a color or image
-- upload to the App Store, which wants the icon as Xcode compiles it
+- compile an Icon Composer `.icon` and give the launch screen a color or image: `nsgo icon` on a Mac compiles them into [`icon.apple_catalog`](configuration.md#icons), which Linux builds then ship; without it, set `icon.png` or `icon.svg` too
+- upload to the App Store without `icon.apple_catalog`, as it wants the icon as Xcode compiles it
 - build for the simulator, tvOS or watchOS, or run the app with `nsgo dev`
 
 ## Pinned packaging downloads

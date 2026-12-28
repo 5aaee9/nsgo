@@ -1787,6 +1787,10 @@ func (c *Config) resolveIconSet(set *Icons, key, suffix string) error {
 	if ext := filepath.Ext(set.Apple); set.Apple != "" && ext != ".icon" && ext != ".icns" {
 		return fmt.Errorf("%s.apple: %s is neither an .icon nor an .icns", key, rel(set.Apple))
 	}
+	// nsgo icon creates it.
+	if set.AppleCatalog != "" {
+		set.AppleCatalog = c.Resolve(set.AppleCatalog)
+	}
 	if set.PNG != "" && set.SVG != "" {
 		return fmt.Errorf("%s: set png or svg, not both", key)
 	}

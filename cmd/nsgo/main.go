@@ -20,6 +20,8 @@
 //	nsgo licenses [-target T] [-o FILE] [-overlay DIR] [dir]
 //	                                                     write the app's third-party license notices, with -o FILE (or standard output)
 //	                                                     and/or -overlay DIR for go build -overlay, for builds without nsgo build
+//	nsgo icon  [-o DIR] [dir]                            compile the iOS icon and launch screen with Xcode into DIR
+//	                                                     (default icon.apple_catalog), for iOS builds without Xcode
 //	nsgo package [-target T] -from DIR [-o FILE] [-exe NAME] [dir]
 //	                                                     package an existing .app into a macOS DMG, or a prebuilt directory into a Windows setup or Android APK
 //	nsgo shader [-kind auto|kage|wgsl|gpu-wgsl|gpu-kage] [-o file] <file...>
@@ -177,6 +179,8 @@ func main() {
 		err = runI18nCommand(ctx, args)
 	case "licenses":
 		err = runLicensesCommand(ctx, args)
+	case "icon":
+		err = runIconCommand(ctx, args)
 	case "package":
 		err = runPackageCommand(ctx, args)
 	case "shader":
@@ -433,6 +437,19 @@ func runLicensesCommand(ctx context.Context, args []string) error {
 	return licensesCommand(ctx, dir, o, os.Stdout)
 }
 
+func runIconCommand(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("icon", flag.ExitOnError)
+	out := fs.String("o", "", "write the catalog into this `directory` (default: icon.apple_catalog)")
+	if err := parseCommand(fs, args, 1); err != nil {
+		return err
+	}
+	dir := fs.Arg(0)
+	if dir == "" {
+		dir = "."
+	}
+	return iconCommand(ctx, dir, *out)
+}
+
 func runPackageCommand(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("package", flag.ExitOnError)
 	o := bindPackageFlags(fs)
@@ -613,6 +630,7 @@ func usage() {
   nsgo check [-target all|macos_arm64,windows_x64,linux_x64,ios,web,...] [dir | dir/... ...]
   nsgo i18n  [-source L] [dir]
   nsgo licenses [-target T] [-o FILE] [-overlay DIR] [dir]
+  nsgo icon  [-o DIR] [dir]
   nsgo package [-target T] -from DIR [-o FILE] [-exe NAME] [dir]
   nsgo shader [-kind auto|kage|wgsl|gpu-wgsl|gpu-kage] [-o file] <file...>
   nsgo add    [-dry-run] [-y] [-diff] [-dir D] [-tests=false] name|@registry/name|module[@version][#component] ...

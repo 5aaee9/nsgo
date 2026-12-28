@@ -41,6 +41,7 @@ The floors are macOS 13.0, iOS 15.0, tvOS 17.0 and watchOS 26.0. Raise them with
 - `icon.png` or `icon.svg` covers every target without its own (set one, not both). SVG icons are rasterized in pure Go via `image/svg` onto a centered 1024×1024 canvas without external tools.
 - An iPhone or iPad icon taken from `icon.png` or `icon.svg` is made full bleed, since iOS draws transparent pixels black: a tile inset on transparent corners, as macOS draws it, is cropped to the tile, and artwork on a transparent background is laid on white. For other artwork, give `icon.apple` an `.icon`.
 - `icon.apple` takes an Icon Composer `.icon` (Xcode 26) or `.icns`.
+- `icon.apple_catalog` names a folder that `nsgo icon` fills on a Mac with the iOS asset catalog Xcode compiles from the icon and launch screen. iOS builds without Xcode, such as on Linux, ship it, and fail once the icon, the launch screen, the devices or the minimum iOS version change until `nsgo icon` runs again.
 - `icon.windows` and `icon.linux` take square PNGs or SVGs.
 - `icon.tvos` takes a `.brandassets` or a wide PNG/SVG; `icon.watchos` a circle-ready `.icon` or square PNG/SVG.
 - `icon.android.foreground` and `background` make an adaptive icon: a 432 px layer with the logo in the center 264 px (PNG or SVG). `monochrome` is the shape Android 13 tints.
@@ -132,6 +133,7 @@ build_number: 1         # CFBundleVersion and Android's versionCode; else from v
 # i18n: { dir: locales, source: en, coverage: warn }  # coverage: off allows dependency translations to fall back without a warning
 icon:
   apple: assets/AppIcon.icon  # macOS, iOS and watchOS, or an .icns for macOS
+  apple_catalog: assets/AppIcon.catalog  # nsgo icon's compiled iOS catalog, for iOS builds without Xcode
   windows: assets/IconWindows.png  # optional Windows artwork
   linux: assets/IconLinux.png      # optional Linux artwork
   png: assets/Icon.png        # every other target
