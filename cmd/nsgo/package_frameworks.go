@@ -126,11 +126,11 @@ func bundleIDs(app string) (map[string]string, error) {
 }
 
 func addPackageFramework(ctx context.Context, p *project, library nativeLibrary, sys *appleOS, simulator bool, app, minimum string, declared []string) error {
-	source, err := library.source(ctx)
+	source, sum, err := library.source(ctx)
 	if err != nil {
 		return err
 	}
-	if err := verifyNativeChecksum(source, library.SHA256); err != nil {
+	if err := verifyNativeChecksum(source, sum); err != nil {
 		return err
 	}
 	if err := checkFramework(source, sys, simulator, library.Name, minimum, declared); err != nil {
@@ -144,7 +144,7 @@ func addPackageFramework(ctx context.Context, p *project, library nativeLibrary,
 	}
 	name := strings.TrimSuffix(library.Name, ".framework")
 	binary := filepath.Join(fw, name)
-	if err := copyNativeLibrary(source, binary, library.SHA256); err != nil {
+	if err := copyNativeLibrary(source, binary, sum); err != nil {
 		return err
 	}
 	if err := thinToARM64(binary); err != nil {

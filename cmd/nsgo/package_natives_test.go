@@ -373,9 +373,12 @@ func TestPackageNativesDownloadsDir(t *testing.T) {
 	given := filepath.Join(dir, library.SHA256)
 	source := func() string {
 		t.Helper()
-		path, err := library.source(t.Context())
+		path, sum, err := library.source(t.Context())
 		if err != nil {
 			t.Fatal(err)
+		}
+		if sum != library.SHA256 {
+			t.Fatalf("source names the SHA-256 %s, not the pinned one", sum)
 		}
 		return path
 	}
@@ -399,7 +402,7 @@ func TestPackageNativesDownloadsDir(t *testing.T) {
 		t.Fatalf("the folder holds %v, %v", files, err)
 	}
 	library.SHA256 = strings.Repeat("0", 64)
-	if _, err := library.source(t.Context()); err == nil || !strings.Contains(err.Error(), downloadsDirEnv) {
+	if _, _, err := library.source(t.Context()); err == nil || !strings.Contains(err.Error(), downloadsDirEnv) {
 		t.Fatalf("a library missing offline: %v", err)
 	}
 }
@@ -423,15 +426,16 @@ func TestPackageNativesRejectBadDownloads(t *testing.T) {
 func TestPackageNativesRejectInvalidManifests(t *testing.T) {
 	good := "version: 1\nlibraries:\n  linux_x64:\n    - name: libfixture.so\n      path: lib.so\n      sha256: " + strings.Repeat("a", 64) + "\n      licenses: [LICENSE]\n"
 	cases := map[string]string{
-		"unknown field":  good + "unexpected: true\n",
-		"two documents":  good + "---\nversion: 1\n",
-		"unknown target": strings.ReplaceAll(good, "linux_x64", "linux_mips"),
-		"path escape":    strings.ReplaceAll(good, "path: lib.so", "path: ../lib.so"),
-		"license escape": strings.ReplaceAll(good, "[LICENSE]", "[../LICENSE]"),
-		"no checksum":    strings.ReplaceAll(good, strings.Repeat("a", 64), "bad"),
-		"two sources":    strings.ReplaceAll(good, "path: lib.so", "path: lib.so\n      url: https://example.com/lib.so"),
-		"wrong name":     strings.ReplaceAll(good, "name: libfixture.so", "name: ../libfixture.so"),
-		"no license":     strings.ReplaceAll(good, "[LICENSE]", "[]"),
+		"unknown field":        good + "unexpected: true\n",
+		"two documents":        good + "---\nversion: 1\n",
+		"unknown target":       strings.ReplaceAll(good, "linux_x64", "linux_mips"),
+		"path escape":          strings.ReplaceAll(good, "path: lib.so", "path: ../lib.so"),
+		"license escape":       strings.ReplaceAll(good, "[LICENSE]", "[../LICENSE]"),
+		"no checksum":          strings.ReplaceAll(good, strings.Repeat("a", 64), "bad"),
+		"two sources":          strings.ReplaceAll(good, "path: lib.so", "path: lib.so\n      url: https://example.com/lib.so"),
+		"wrong name":           strings.ReplaceAll(good, "name: libfixture.so", "name: ../libfixture.so"),
+		"no license":           strings.ReplaceAll(good, "[LICENSE]", "[]"),
+		"pin without a source": strings.ReplaceAll(good, "      path: lib.so\n", ""),
 	}
 	for name, manifest := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -722,5 +726,48 @@ func TestPackageNativesCanceledCacheWait(t *testing.T) {
 	defer cancel()
 	if _, err := library.fetch(ctx, cache); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("canceled lock wait: %v", err)
+	}
+}
+
+// NSGO_NATIVES_DIR's file replaces the library a manifest pins, a library it lacks fails the build rather than download, and a library declared without a url or path comes from it alone.
+func TestPackageNativesNativesDir(t *testing.T) {
+	pinned := nativeELF(false)
+	p := nativeFixture(t, "linux_x64", "libfixture.so", pinned)
+	if _, err := p.collectLicenseNotices(t.Context(), "linux_x64", []string{"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0"}, nil, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	own := append(nativeELF(false), "the packager's build"...)
+	natives := t.TempDir()
+	writeFiles(t, natives, map[string]string{"linux_x64/libfixture.so": string(own)})
+	t.Setenv(nativesDirEnv, natives)
+	out := t.TempDir()
+	if err := p.addNativeLibraries(t.Context(), "linux_x64", out); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(out, "libfixture.so")); err != nil || !bytes.Equal(data, own) {
+		t.Errorf("packaged %q, %v; want the folder's library", data, err)
+	}
+
+	t.Setenv(nativesDirEnv, t.TempDir())
+	if err := p.addNativeLibraries(t.Context(), "linux_x64", t.TempDir()); err == nil || !strings.Contains(err.Error(), nativesDirEnv+" has no linux_x64/libfixture.so") {
+		t.Errorf("without the folder's library: %v", err)
+	}
+
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"LICENSE": "MIT", nativeManifestName: "version: 1\nlibraries:\n  linux_x64:\n    - name: libown.so\n      licenses: [LICENSE]\n"})
+	manifest, err := readNativeManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	library := manifest.Libraries["linux_x64"][0]
+	library.target = "linux_x64"
+	t.Setenv(nativesDirEnv, "")
+	if _, _, err := library.source(t.Context()); err == nil || !strings.Contains(err.Error(), "comes only from "+nativesDirEnv) {
+		t.Errorf("a library without a source: %v", err)
+	}
+	t.Setenv(nativesDirEnv, natives)
+	writeFiles(t, natives, map[string]string{"linux_x64/libown.so": string(own)})
+	if path, sum, err := library.source(t.Context()); err != nil || path != filepath.Join(natives, "linux_x64", "libown.so") || sum != nativeDigest(own) {
+		t.Errorf("source: %s, %s, %v", path, sum, err)
 	}
 }

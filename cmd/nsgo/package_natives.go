@@ -73,9 +73,14 @@ type nativeLibrary struct {
 	Licenses []string `yaml:"licenses"`
 
 	packageDir, owner string
+	// target is the manifest's target the library is declared for.
+	target string
 	// version is its manifest's: version 2 downloads only over https.
 	version int
 }
+
+// nativesDirEnv names a folder of native libraries a packager built, such as a distribution's own build of FFmpeg: <target>/<name> replaces the library of that name that a manifest declares for target, whatever its pinned SHA-256.
+const nativesDirEnv = "NSGO_NATIVES_DIR"
 
 // nativeTarget names the target of nsgo-natives.yaml that a build for NSGo's target packages from: a desktop architecture, iOS or tvOS its own, a terminal target its desktop's (tui_macos_arm64 takes macos_arm64), and any other none.
 func nativeTarget(target string) string {
@@ -180,8 +185,16 @@ func (library nativeLibrary) validate(target string) error {
 	} else if err := desktopLibraryName(name, target); err != nil {
 		return err
 	}
-	if (library.URL == "") == (library.Path == "") {
+	if library.URL != "" && library.Path != "" {
 		return fmt.Errorf("%s needs exactly one url or path", name)
+	}
+	// Without either, only NSGO_NATIVES_DIR provides it, and its packager pins nothing here.
+	if library.URL == "" && library.Path == "" {
+		if library.SHA256 != "" {
+			return fmt.Errorf("%s names a SHA-256 but no url or path", name)
+		}
+	} else if sum, err := hex.DecodeString(library.SHA256); err != nil || len(sum) != sha256.Size {
+		return fmt.Errorf("%s needs its 64-digit SHA-256", name)
 	}
 	if library.URL != "" {
 		u, err := url.Parse(library.URL)
@@ -192,11 +205,8 @@ func (library nativeLibrary) validate(target string) error {
 		if !scheme || u.Host == "" || u.User != nil || u.Fragment != "" {
 			return fmt.Errorf("%s needs %s URL without user credentials or a fragment", name, kind)
 		}
-	} else if !fs.ValidPath(library.Path) || strings.Contains(library.Path, "\\") {
+	} else if library.Path != "" && (!fs.ValidPath(library.Path) || strings.Contains(library.Path, "\\")) {
 		return fmt.Errorf("%s path must stay in its Go package directory", name)
-	}
-	if sum, err := hex.DecodeString(library.SHA256); err != nil || len(sum) != sha256.Size {
-		return fmt.Errorf("%s needs its 64-digit SHA-256", name)
 	}
 	if len(library.Licenses) == 0 {
 		return fmt.Errorf("%s needs license file paths", name)
@@ -298,7 +308,7 @@ func (p *project) addPackageNatives(pkg licensePackage, target string, sources m
 		return fmt.Errorf("-embed cannot carry the %s frameworks that %s declares in %s", target, pkg.ImportPath, nativeManifestName)
 	}
 	for _, library := range libraries {
-		library.packageDir, library.owner = pkg.Dir, pkg.ImportPath
+		library.packageDir, library.owner, library.target = pkg.Dir, pkg.ImportPath, target
 		for _, previous := range p.nativeLibraries[target] {
 			if strings.EqualFold(previous.Name, library.Name) && (previous.SHA256 != library.SHA256 || previous.Name != library.Name) {
 				return fmt.Errorf("native library %s conflicts between %s and %s", library.Name, previous.owner, library.owner)
@@ -367,22 +377,56 @@ func (p *project) nativePins(ctx context.Context, target string) ([]pinned, erro
 	return pins, nil
 }
 
-func (library nativeLibrary) source(ctx context.Context) (string, error) {
+// source returns the file the library is packaged from and the SHA-256 the packaged bytes must have: NSGO_NATIVES_DIR's file for it, whose digest is read here, else the package's file or the pinned download, with the manifest's.
+func (library nativeLibrary) source(ctx context.Context) (string, string, error) {
+	if dir := os.Getenv(nativesDirEnv); dir != "" {
+		path := filepath.Join(dir, library.target, library.Name)
+		sum, err := nativeFileSHA256(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			// A pinned download in its place would ship what the packager meant to replace.
+			return "", "", fmt.Errorf("%s has no %s/%s", nativesDirEnv, library.target, library.Name)
+		}
+		return path, sum, err
+	}
+	if library.URL == "" && library.Path == "" {
+		return "", "", fmt.Errorf("%s comes only from %s, which is unset", library.Name, nativesDirEnv)
+	}
 	if library.Path != "" {
-		return packageNativePath(library.packageDir, library.Path)
+		path, err := packageNativePath(library.packageDir, library.Path)
+		return path, library.SHA256, err
 	}
 	// The folder may be read-only or hold only packaging downloads, so what it lacks goes to the cache.
 	if dir := os.Getenv(downloadsDirEnv); dir != "" {
 		path := filepath.Join(dir, library.SHA256)
 		if err := verifyNativeChecksum(path, library.SHA256); err == nil {
-			return path, nil
+			return path, library.SHA256, nil
 		}
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
+		return "", "", err
+	}
+	path, err := library.fetch(ctx, filepath.Join(cache, "nsgo", "natives"))
+	return path, library.SHA256, err
+}
+
+// nativeFileSHA256 is the SHA-256 of the regular file at path, in hex.
+func nativeFileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
 		return "", err
 	}
-	return library.fetch(ctx, filepath.Join(cache, "nsgo", "natives"))
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return "", err
+	} else if !info.Mode().IsRegular() || info.Size() > maxNativeLibrary {
+		return "", fmt.Errorf("%s is not a regular file of at most 1 GiB", path)
+	}
+	sum := sha256.New()
+	if _, err := io.Copy(sum, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
 func (library nativeLibrary) fetch(ctx context.Context, dir string) (string, error) {
@@ -553,11 +597,11 @@ func (p *project) addNativeLibraries(ctx context.Context, target, dir string) er
 			continue
 		}
 		done[library.Name] = library.SHA256
-		source, err := library.source(ctx)
+		source, sum, err := library.source(ctx)
 		if err != nil {
 			return fmt.Errorf("%s: %w", library.owner, err)
 		}
-		if err := verifyNativeChecksum(source, library.SHA256); err != nil {
+		if err := verifyNativeChecksum(source, sum); err != nil {
 			return fmt.Errorf("%s/%s: %w", library.owner, library.Name, err)
 		}
 		if err := validateNativeBinary(source, target); err != nil {
@@ -568,14 +612,14 @@ func (p *project) addNativeLibraries(ctx context.Context, target, dir string) er
 			if !info.Mode().IsRegular() {
 				return fmt.Errorf("native library %s collides with a non-regular packaged file", library.Name)
 			}
-			if err := verifyNativeChecksum(dst, library.SHA256); err != nil {
+			if err := verifyNativeChecksum(dst, sum); err != nil {
 				return fmt.Errorf("native library %s collides with another packaged file", library.Name)
 			}
 			continue
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if err := copyNativeLibrary(source, dst, library.SHA256); err != nil {
+		if err := copyNativeLibrary(source, dst, sum); err != nil {
 			return err
 		}
 		// Off a Mac, where only terminal targets build for macOS, a universal file ships whole and the loader picks its slice.

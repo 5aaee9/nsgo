@@ -43,7 +43,7 @@ libraries:
 ```
 
 - 列出这个包能构建的每个目标；`[]` 表示该目标不需要库。
-- 每个库有 `name`、包内的 `path` 或 https 的 `url`（二选一）、`sha256` 和 `licenses`，许可证会写入应用的声明文件。
+- 每个库有 `name`、包内的 `path` 或 https 的 `url`（二选一）、`sha256` 和 `licenses`，许可证会写入应用的声明文件。既没有 `path` 也没有 `url`、也不写 `sha256` 的库只从 `NSGO_NATIVES_DIR` 获取。
 - `macos_universal` 用 `lipo` 合并两个 macOS 条目。
 - Android、鸿蒙、watchOS、Web 和小程序不会从这个文件打包任何内容。
 
@@ -56,6 +56,10 @@ libraries:
 | iOS 和 tvOS | `<app>.app/Frameworks/<Name>.framework/<Name>` |
 
 从这个目录加载库，路径相对于可执行文件。它依赖的其他库也要一并声明。
+
+## 打包者自己构建的库
+
+`NSGO_NATIVES_DIR` 指向一个目录，存放代替固定版本而自行构建的库，例如发行版自己编译的 FFmpeg。其中的 `<target>/<name>`，如 `ios/libavutil.framework`（framework 的二进制文件）或 `linux_x64/libavutil.so.61`，会替换清单为该目标声明的同名库，不论其 `sha256`。目录里缺少某个库时构建会失败，而不会去下载固定版本。清单中的 `licenses` 仍会写入声明文件。
 
 ## iOS 与 tvOS framework
 
