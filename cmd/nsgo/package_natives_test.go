@@ -730,6 +730,39 @@ func TestPackageNativesCanceledCacheWait(t *testing.T) {
 }
 
 // NSGO_NATIVES_DIR's file replaces the library a manifest pins, a library it lacks fails the build rather than download, and a library declared without a url or path comes from it alone.
+// NSGO_NATIVES_DIR's <target>/<name>.licenses replaces the licenses a manifest names for the library, and a build fails without it.
+func TestPackageNativesNativesDirLicenses(t *testing.T) {
+	p := nativeFixture(t, "linux_x64", "libfixture.so.1", nativeELF(false))
+	env := []string{"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0"}
+	license, err := assets.ReadLicenseFile("License/BSD-3-Clause/pristine.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	natives := t.TempDir()
+	writeFiles(t, natives, map[string]string{
+		"linux_x64/libfixture.so.1.licenses/COPYING":          string(license),
+		"linux_x64/libfixture.so.1.licenses/zlib/LICENSE":     string(license),
+		"linux_x64/libfixture.so.1.licenses/NOTICE-BUILD.txt": "Built from the packager's sources.\n",
+	})
+	t.Setenv(nativesDirEnv, natives)
+	if _, err := p.collectLicenseNotices(t.Context(), "linux_x64", env, nil, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"libfixture.so.1 for linux_x64, built by the packager", "zlib/LICENSE", "Built from the packager's sources."} {
+		if !strings.Contains(p.thirdPartyNotices, want) {
+			t.Errorf("notices lack %q", want)
+		}
+	}
+	if strings.Contains(p.thirdPartyNotices, "legal/native.txt") || strings.Contains(p.thirdPartyNotices, natives) {
+		t.Error("notices name the manifest's licenses or the folder's path")
+	}
+
+	t.Setenv(nativesDirEnv, t.TempDir())
+	if _, err := p.collectLicenseNotices(t.Context(), "linux_x64", env, nil, nil, ""); err == nil || !strings.Contains(err.Error(), nativesDirEnv+" has no linux_x64/libfixture.so.1.licenses") {
+		t.Errorf("without the folder's licenses: %v", err)
+	}
+}
+
 func TestPackageNativesNativesDir(t *testing.T) {
 	pinned := nativeELF(false)
 	p := nativeFixture(t, "linux_x64", "libfixture.so", pinned)
@@ -738,7 +771,7 @@ func TestPackageNativesNativesDir(t *testing.T) {
 	}
 	own := append(nativeELF(false), "the packager's build"...)
 	natives := t.TempDir()
-	writeFiles(t, natives, map[string]string{"linux_x64/libfixture.so": string(own)})
+	writeFiles(t, natives, map[string]string{"linux_x64/libfixture.so": string(own), "linux_x64/libfixture.so.licenses/LICENSE": "MIT"})
 	t.Setenv(nativesDirEnv, natives)
 	out := t.TempDir()
 	if err := p.addNativeLibraries(t.Context(), "linux_x64", out); err != nil {
@@ -754,7 +787,11 @@ func TestPackageNativesNativesDir(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	writeFiles(t, dir, map[string]string{"LICENSE": "MIT", nativeManifestName: "version: 1\nlibraries:\n  linux_x64:\n    - name: libown.so\n      licenses: [LICENSE]\n"})
+	writeFiles(t, dir, map[string]string{nativeManifestName: "version: 1\nlibraries:\n  linux_x64:\n    - name: libown.so\n      licenses: [LICENSE]\n"})
+	if _, err := readNativeManifest(dir); err == nil || !strings.Contains(err.Error(), "names licenses but no url or path") {
+		t.Errorf("licenses without a source: %v", err)
+	}
+	writeFiles(t, dir, map[string]string{nativeManifestName: "version: 1\nlibraries:\n  linux_x64:\n    - name: libown.so\n"})
 	manifest, err := readNativeManifest(dir)
 	if err != nil {
 		t.Fatal(err)

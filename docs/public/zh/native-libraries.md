@@ -43,7 +43,7 @@ libraries:
 ```
 
 - 列出这个包能构建的每个目标；`[]` 表示该目标不需要库。
-- 每个库有 `name`、包内的 `path` 或 https 的 `url`（二选一）、`sha256` 和 `licenses`，许可证会写入应用的声明文件。既没有 `path` 也没有 `url`、也不写 `sha256` 的库只从 `NSGO_NATIVES_DIR` 获取。
+- 每个库有 `name`、包内的 `path` 或 https 的 `url`（二选一）、`sha256` 和 `licenses`，许可证会写入应用的声明文件。既没有 `path` 也没有 `url`、也不写 `sha256` 和 `licenses` 的库只从 `NSGO_NATIVES_DIR` 获取。
 - `macos_universal` 用 `lipo` 合并两个 macOS 条目。
 - Android、鸿蒙、watchOS、Web 和小程序不会从这个文件打包任何内容。
 
@@ -59,7 +59,7 @@ libraries:
 
 ## 打包者自己构建的库
 
-`NSGO_NATIVES_DIR` 指向一个目录，存放代替固定版本而自行构建的库，例如发行版自己编译的 FFmpeg。其中的 `<target>/<name>`，如 `ios/libavutil.framework`（framework 的二进制文件）或 `linux_x64/libavutil.so.61`，会替换清单为该目标声明的同名库，不论其 `sha256`。目录里缺少某个库时构建会失败，而不会去下载固定版本。清单中的 `licenses` 仍会写入声明文件。
+`NSGO_NATIVES_DIR` 指向一个目录，存放代替固定版本而自行构建的库，例如发行版自己编译的 FFmpeg。其中的 `<target>/<name>`，如 `ios/libavutil.framework`（framework 的二进制文件）或 `linux_x64/libavutil.so.61`，会替换清单为该目标声明的同名库，不论其 `sha256`。目录里缺少某个库时构建会失败，而不会去下载固定版本。`<target>/<name>.licenses` 下的所有文件（如 `ios/libavutil.framework.licenses/COPYING.LGPLv2.1`）会代替清单中的 `licenses` 写入声明文件，因为它们描述的是这次构建；缺少该目录时构建会失败。
 
 ## iOS 与 tvOS framework
 

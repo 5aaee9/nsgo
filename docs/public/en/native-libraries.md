@@ -43,7 +43,7 @@ libraries:
 ```
 
 - List every target where the package builds; `[]` means it needs nothing there.
-- Each library has a `name`, either a `path` in the package or an https `url`, its `sha256`, and its `licenses`, which ship in the app's notices. A library with neither `path` nor `url`, and no `sha256`, comes only from `NSGO_NATIVES_DIR`.
+- Each library has a `name`, either a `path` in the package or an https `url`, its `sha256`, and its `licenses`, which ship in the app's notices. A library with neither `path` nor `url`, and no `sha256` or `licenses`, comes only from `NSGO_NATIVES_DIR`.
 - `macos_universal` combines the two macOS entries with `lipo`.
 - Android, HarmonyOS, watchOS, the web and mini programs package nothing from this file.
 
@@ -59,7 +59,7 @@ Load the library from that folder, relative to the executable. Declare every pee
 
 ## Libraries the packager builds
 
-`NSGO_NATIVES_DIR` names a folder of libraries built in place of the pinned ones, such as a distribution's own build of FFmpeg. `<target>/<name>` there, such as `ios/libavutil.framework` (the framework's binary) or `linux_x64/libavutil.so.61`, replaces the library of that name a manifest declares for the target, whatever its `sha256`. The build fails for a library the folder lacks instead of downloading the pinned one. The manifest's `licenses` still ship in the notices.
+`NSGO_NATIVES_DIR` names a folder of libraries built in place of the pinned ones, such as a distribution's own build of FFmpeg. `<target>/<name>` there, such as `ios/libavutil.framework` (the framework's binary) or `linux_x64/libavutil.so.61`, replaces the library of that name a manifest declares for the target, whatever its `sha256`. The build fails for a library the folder lacks instead of downloading the pinned one. Every file under `<target>/<name>.licenses`, such as `ios/libavutil.framework.licenses/COPYING.LGPLv2.1`, ships in the notices in place of the manifest's `licenses`, since they describe that build; the build fails without the folder.
 
 ## iOS and tvOS frameworks
 

@@ -79,8 +79,34 @@ type nativeLibrary struct {
 	version int
 }
 
-// nativesDirEnv names a folder of native libraries a packager built, such as a distribution's own build of FFmpeg: <target>/<name> replaces the library of that name that a manifest declares for target, whatever its pinned SHA-256.
+// nativesDirEnv names a folder of native libraries a packager built, such as a distribution's own build of FFmpeg: <target>/<name> replaces the library of that name that a manifest declares for target, whatever its pinned SHA-256, and the files in <target>/<name>.licenses replace the manifest's licenses for it.
 const nativesDirEnv = "NSGO_NATIVES_DIR"
+
+// nativesDirLicenses returns the directory and the license documents a packager put in NSGO_NATIVES_DIR for library: every regular file under <target>/<name>.licenses, each marked as a primary text unless its name is a known notice's.
+func (library nativeLibrary) nativesDirLicenses(dir string) (string, map[string]bool, error) {
+	root, err := filepath.EvalSymlinks(filepath.Join(dir, library.target, library.Name+".licenses"))
+	if err != nil {
+		return "", nil, fmt.Errorf("%s has no %s/%s.licenses: %w", nativesDirEnv, library.target, library.Name, err)
+	}
+	files := map[string]bool{}
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if info, err := os.Stat(path); err != nil {
+			return err
+		} else if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", path)
+		}
+		primary, recognizedName := isLicenseDocument(d.Name())
+		files[path] = primary || !recognizedName
+		return nil
+	})
+	if err == nil && len(files) == 0 {
+		err = fmt.Errorf("%s/%s.licenses in %s holds no files", library.target, library.Name, nativesDirEnv)
+	}
+	return root, files, err
+}
 
 // nativeTarget names the target of nsgo-natives.yaml that a build for NSGo's target packages from: a desktop architecture, iOS or tvOS its own, a terminal target its desktop's (tui_macos_arm64 takes macos_arm64), and any other none.
 func nativeTarget(target string) string {
@@ -208,7 +234,12 @@ func (library nativeLibrary) validate(target string) error {
 	} else if library.Path != "" && (!fs.ValidPath(library.Path) || strings.Contains(library.Path, "\\")) {
 		return fmt.Errorf("%s path must stay in its Go package directory", name)
 	}
-	if len(library.Licenses) == 0 {
+	if library.URL == "" && library.Path == "" {
+		// The packager who builds it states its licenses beside it.
+		if len(library.Licenses) > 0 {
+			return fmt.Errorf("%s names licenses but no url or path; %s holds them", name, nativesDirEnv)
+		}
+	} else if len(library.Licenses) == 0 {
 		return fmt.Errorf("%s needs license file paths", name)
 	}
 	for _, license := range library.Licenses {
@@ -319,6 +350,18 @@ func (p *project) addPackageNatives(pkg licensePackage, target string, sources m
 		}
 		key := "native:" + pkg.ImportPath + "/" + library.Name
 		source := sources[key]
+		if dir := os.Getenv(nativesDirEnv); dir != "" {
+			root, files, err := library.nativesDirLicenses(dir)
+			if err != nil {
+				return fmt.Errorf("%s: %w", library.owner, err)
+			}
+			if source == nil {
+				source = &licenseSource{name: pkg.Module.Path, label: library.Name + " for " + target + ", built by the packager (" + pkg.ImportPath + ")",
+					root: root, files: files}
+				sources[key] = source
+			}
+			continue
+		}
 		if source == nil {
 			root, err := filepath.EvalSymlinks(pkg.Dir)
 			if err != nil {
