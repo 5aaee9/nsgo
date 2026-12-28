@@ -884,7 +884,7 @@ func TestIOSIconFilesWithoutActool(t *testing.T) {
 	if err := os.Mkdir(composed, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	const iphone2x, iphone3x, ipad, ipadPro = "AppIcon60x60@2x.png", "AppIcon60x60@3x.png", "AppIcon76x76@2x~ipad.png", "AppIcon83.5x83.5@2x~ipad.png"
+	const large, iphone2x, iphone3x, ipad, ipadPro = "AppIcon1024x1024.png", "AppIcon60x60@2x.png", "AppIcon60x60@3x.png", "AppIcon76x76@2x~ipad.png", "AppIcon83.5x83.5@2x~ipad.png"
 	for _, tc := range []struct {
 		name    string
 		png     string
@@ -896,12 +896,14 @@ func TestIOSIconFilesWithoutActool(t *testing.T) {
 		err     string
 	}{
 		{name: "iPhone and iPad", png: "Icon.png", idioms: []string{"iphone", "ipad"},
-			sizes: map[string]int{iphone2x: 120, iphone3x: 180, ipad: 152, ipadPro: 167},
-			plist: map[string][]any{"CFBundleIcons": {"AppIcon60x60"}, "CFBundleIcons~ipad": {"AppIcon60x60", "AppIcon76x76", "AppIcon83.5x83.5"}}},
+			sizes: map[string]int{large: 1024, iphone2x: 120, iphone3x: 180, ipad: 152, ipadPro: 167},
+			plist: map[string][]any{"CFBundleIcons": {"AppIcon1024x1024", "AppIcon60x60"}, "CFBundleIcons~ipad": {"AppIcon1024x1024", "AppIcon60x60", "AppIcon76x76", "AppIcon83.5x83.5"}}},
 		{name: "iPhone", png: "Icon.png", idioms: []string{"iphone"},
-			sizes: map[string]int{iphone2x: 120, iphone3x: 180}, plist: map[string][]any{"CFBundleIcons": {"AppIcon60x60"}}},
+			sizes: map[string]int{large: 1024, iphone2x: 120, iphone3x: 180}, plist: map[string][]any{"CFBundleIcons": {"AppIcon1024x1024", "AppIcon60x60"}}},
+		{name: "iPad", png: "Icon.png", idioms: []string{"ipad"},
+			sizes: map[string]int{large: 1024, ipad: 152, ipadPro: 167}, plist: map[string][]any{"CFBundleIcons~ipad": {"AppIcon1024x1024", "AppIcon76x76", "AppIcon83.5x83.5"}}},
 		{name: "Icon Composer beside a PNG", png: "Icon.png", apple: composed, idioms: []string{"iphone"},
-			sizes: map[string]int{iphone2x: 120, iphone3x: 180}, plist: map[string][]any{"CFBundleIcons": {"AppIcon60x60"}}, warning: "Icon.png instead of"},
+			sizes: map[string]int{large: 1024, iphone2x: 120, iphone3x: 180}, plist: map[string][]any{"CFBundleIcons": {"AppIcon1024x1024", "AppIcon60x60"}}, warning: "Icon.png instead of"},
 		{name: "Icon Composer alone", apple: composed, idioms: []string{"iphone"}, err: "provide a PNG or SVG icon"},
 		{name: "none", idioms: []string{"iphone"}},
 	} {
