@@ -199,6 +199,7 @@ func checkXcrun(t *testing.T, body string) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the unavailable Xcode fixture uses a shell script")
 	}
+	setMacHost(t, true)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "xcrun"), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
 		t.Fatal(err)

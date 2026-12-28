@@ -143,8 +143,12 @@ func (p *project) simulatorDevice(sys *appleOS) string {
 }
 
 // iosEnv is the environment go builds for sys's devices or simulator in:
-// Go links iOS and tvOS only through Xcode's linker; NSGo itself has no C.
+// Go links iOS and tvOS only through a C toolchain, Xcode's or on Linux
+// LLVM's (iosClangEnv); NSGo itself has no C.
 func iosEnv(ctx context.Context, sys *appleOS, simulator bool) ([]string, error) {
+	if !withXcode(ctx) {
+		return iosClangEnv(ctx, sys, simulator)
+	}
 	sdkName := sys.sdkName(simulator)
 	sdk, err := output(ctx, "xcrun", "--sdk", sdkName, "--show-sdk-path")
 	if err != nil {
@@ -159,12 +163,20 @@ func iosEnv(ctx context.Context, sys *appleOS, simulator bool) ([]string, error)
 	return append([]string{"GOOS=ios", "GOARCH=" + goarch}, appleCgoEnv(clang, flags)...), nil
 }
 
-// appleBuildInfo returns the toolchain metadata Xcode writes into a device bundle's Info.plist, which App Store Connect reads to tell the SDK and Xcode an upload was built with (#889), and the arm64 requirement it asks of an app. Simulator bundles go to no store and leave it out.
+// appleBuildInfo returns the toolchain metadata Xcode writes into a device bundle's Info.plist, which App Store Connect reads to tell the SDK and Xcode an upload was built with (#889), and the arm64 requirement it asks of an app. Without Xcode it names only the SDK version iOS reads. Simulator bundles go to no store and leave it out.
 func appleBuildInfo(ctx context.Context, sys *appleOS, simulator bool) (map[string]any, error) {
 	if simulator {
 		return nil, nil
 	}
 	sdk := sys.sdkName(false)
+	if !withXcode(ctx) {
+		return map[string]any{
+			"DTPlatformName":               sdk,
+			"DTPlatformVersion":            iosSDKVersion,
+			"DTSDKName":                    sdk + iosSDKVersion,
+			"UIRequiredDeviceCapabilities": []any{"arm64"},
+		}, nil
+	}
 	version, err := output(ctx, "xcrun", "--sdk", sdk, "--show-sdk-version")
 	if err != nil {
 		return nil, err
@@ -220,6 +232,25 @@ func appleBuildPlist(ctx context.Context, p *project, sys *appleOS, simulator bo
 	return plistEntries(string(encodePlist(info))), nil
 }
 
+// iosSwiftParts names what p asks for that NSGo compiles from Swift, whose system interfaces come only with Xcode.
+func (p *project) iosSwiftParts() []string {
+	var parts []string
+	for _, part := range []struct {
+		name string
+		used bool
+	}{
+		{"in-app purchases (apple.purchases)", p.Apple.Purchases},
+		{"age ranges (ios.declared_age_range)", p.IOS.DeclaredAgeRange},
+		{"widgets and Live Activities", p.iosExtension()},
+		{"asset packs", p.iosAssetPacks()},
+	} {
+		if part.used {
+			parts = append(parts, part.name)
+		}
+	}
+	return parts
+}
+
 // buildIOSApp writes <dir>/<name>.app for sys's simulator or devices.
 // Device builds are left unsigned for the developer's own identity.
 func buildIOSApp(ctx context.Context, p *project, sys *appleOS, dir string, simulator bool) (string, error) {
@@ -228,6 +259,11 @@ func buildIOSApp(ctx context.Context, p *project, sys *appleOS, dir string, simu
 	}
 	if _, err := p.appleMinimum(sys); err != nil {
 		return "", err
+	}
+	if !withXcode(ctx) {
+		if parts := p.iosSwiftParts(); len(parts) > 0 {
+			return "", fmt.Errorf("%s need Xcode's swiftc: build for iOS on a Mac", strings.Join(parts, ", "))
+		}
 	}
 	env, err := iosProjectEnv(ctx, p, sys, simulator)
 	if err != nil {
@@ -238,12 +274,20 @@ func buildIOSApp(ctx context.Context, p *project, sys *appleOS, dir string, simu
 	if simulator {
 		target += "_simulator"
 	}
-	link, done, err := appleLinkFlags(p, sys, simulator, "-Wl,-w")
+	flags, build := []string{"-Wl,-w"}, buildExtra{target: target}
+	if !withXcode(ctx) {
+		if build.iosStubs, err = os.MkdirTemp("", "nsgo-ios-stubs-"); err != nil {
+			return "", err
+		}
+		defer os.RemoveAll(build.iosStubs)
+		flags = append(flags, iosStubFlags(build.iosStubs)...)
+	}
+	link, done, err := appleLinkFlags(p, sys, simulator, flags...)
 	if err != nil {
 		return "", err
 	}
 	defer done()
-	if err := goBuildWith(ctx, p, filepath.Join(app, p.Name), env, buildExtra{target: target}, link); err != nil {
+	if err := goBuildWith(ctx, p, filepath.Join(app, p.Name), env, build, link); err != nil {
 		return "", err
 	}
 	stage(ctx, "bundling the app")

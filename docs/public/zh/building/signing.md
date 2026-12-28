@@ -25,6 +25,18 @@ sign:
 - `-team` 为 iPhone 构建签名；`-profile`、`-macos-profile` 等 `-…-profile` 参数覆盖描述文件。
 - Apple Watch 应用构建为仅限手表的 IPA；用 `sign.watch_profile` 给手表应用单独的描述文件，或使用通配描述文件。
 
+## 在 Linux 上为 iOS 包签名
+
+在 Linux 上，`build` 用 PATH 中的 [rcodesign](https://github.com/indygreg/apple-platform-rs/releases) 为 iOS 包签名，密钥来自 `sign.profile` 所列的某个证书：
+
+```sh
+export NSGO_APPLE_CERTIFICATE=distribution.p12  # 或它的 base64
+export NSGO_APPLE_CERTIFICATE_PASSWORD=...
+nsgo build -target ios
+```
+
+没有设置 `NSGO_APPLE_CERTIFICATE` 时，使用 `nsgo sign` 在同一台机器上创建的证书。`sign.identity` 指的是 Mac 钥匙串中的证书，在这里不起作用。
+
 ## 为 Windows 包签名
 
 `sign.certificate`（一个 `.pfx`）为可执行文件、它的库、安装程序和 MSIX 签名。签名在 Go 中完成，所以 Mac 不需要 Windows SDK 就能为 Windows 构建签名：

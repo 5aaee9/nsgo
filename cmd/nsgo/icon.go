@@ -378,6 +378,9 @@ func writeIOSAssets(ctx context.Context, p *project, sys *appleOS, app string, s
 		return writeTVOSIcon(ctx, p, app, sdk)
 	}
 	_, idioms := p.appleDevices(sys)
+	if !withXcode(ctx) {
+		return writeIOSIconFiles(ctx, p, app, idioms)
+	}
 	var inputs []string
 	var name string
 	var img image.Image
@@ -421,6 +424,61 @@ func writeIOSAssets(ctx context.Context, p *project, sys *appleOS, app string, s
 	}
 	inputs = append(inputs, catalog)
 	return compileAssets(ctx, inputs, name, app, sdk, minimum, idioms)
+}
+
+// iosIconFiles are an app icon's files without an asset catalog: the home screen's sizes in pixels, which iOS scales down for its other places, by the idiom of the devices that add them.
+var iosIconFiles = []struct {
+	idiom, name, suffix string
+	size                int
+}{
+	{"iphone", "AppIcon60x60", "@2x", 120},
+	{"iphone", "AppIcon60x60", "@3x", 180},
+	{"ipad", "AppIcon76x76", "@2x~ipad", 152},
+	{"ipad", "AppIcon83.5x83.5", "@2x~ipad", 167},
+}
+
+// writeIOSIconFiles puts the app's PNG or SVG icon into an iOS bundle as image files and returns the Info.plist entries naming them. Devices take them as they take an asset catalog's, which only Xcode's actool compiles; the App Store, an Icon Composer .icon and a launch screen's color and image need the catalog.
+func writeIOSIconFiles(ctx context.Context, p *project, app string, idioms []string) (string, error) {
+	const lacking = "Xcode's actool is unavailable"
+	if p.LaunchScreen != nil {
+		warnIn(ctx, lacking+"; the launch screen shows no color or image")
+	}
+	img, err := p.iconImage()
+	if err != nil {
+		return "", err
+	}
+	if filepath.Ext(p.Icon.Apple) == ".icon" {
+		if img == nil {
+			return "", errors.New("the Icon Composer app icon needs Xcode 26 or later; provide a PNG or SVG icon")
+		}
+		warnIn(ctx, lacking+"; using %s instead of %s", rel(p.defaultIconPath()), rel(p.Icon.Apple))
+	}
+	if img == nil {
+		return "", nil
+	}
+	img = fullBleedIcon(img)
+	icons := map[string]any{}
+	var names []any
+	for _, idiom := range idioms {
+		for _, f := range iosIconFiles {
+			if f.idiom != idiom {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(app, f.name+f.suffix+".png"), scaledPNG(img, f.size), 0o644); err != nil {
+				return "", err
+			}
+			if !slices.Contains(names, any(f.name)) {
+				names = append(names, f.name)
+			}
+		}
+		key := "CFBundleIcons"
+		if idiom == "ipad" {
+			key += "~ipad"
+		}
+		// As actool does, the iPad's entry, after the iPhone's, lists the iPhone's files too.
+		icons[key] = map[string]any{"CFBundlePrimaryIcon": map[string]any{"CFBundleIconFiles": slices.Clone(names)}}
+	}
+	return plistEntries(string(encodePlist(icons))), nil
 }
 
 // fullBleedIcon is img as iOS wants an app icon: opaque and filling its square. iOS rounds an icon itself and draws transparent pixels black, so the shared PNG, often a desktop tile inset on transparent corners as macOS's grid draws it, would show inside a black frame. A tile is cropped to fill the square, and its rounded corners take the color along its edge, which iOS's own mask then cuts away; artwork on a transparent background, with no tile, is laid on white. An opaque image is returned as it is.

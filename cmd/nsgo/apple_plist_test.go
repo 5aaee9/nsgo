@@ -17,6 +17,7 @@ func TestAppleBuildInfoDeviceAndSimulator(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the Xcode fixtures are shell scripts")
 	}
+	setMacHost(t, true)
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "xcrun"), []byte(`#!/bin/sh
 case "$3" in

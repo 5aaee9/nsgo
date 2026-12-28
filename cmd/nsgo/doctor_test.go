@@ -15,6 +15,7 @@ func TestDoctorVerdicts(t *testing.T) {
 		miniTools: map[string]bool{"wechat": true}}
 	linux := &machine{goos: "linux", goarch: "amd64", goVersion: "go1.27.5", linuxLibs: []string{"GTK 4"},
 		sdks: map[string]bool{}, simulators: map[string]int{}, appleDevices: map[string]int{}, miniTools: map[string]bool{}}
+	linuxClang := &machine{goos: "linux", goarch: "amd64", goVersion: "go1.27.5", iosClang: "/usr/bin/clang"}
 	oldGo := &machine{goos: "windows", goarch: "amd64", goVersion: "go1.25.4", goToolchain: "local"}
 	switching := &machine{goos: "windows", goarch: "amd64", goVersion: "go1.26.0", goToolchain: "auto"}
 	tooOldToSwitch := &machine{goos: "windows", goarch: "amd64", goVersion: "go1.20.14", goToolchain: "auto"}
@@ -40,6 +41,9 @@ func TestDoctorVerdicts(t *testing.T) {
 		{linux, "linux_x64", true, false, false},
 		{linux, "linux_arm64", true, false, true},
 		{linux, "ios", false, false, true},
+		{linuxClang, "ios", true, false, true},
+		{linuxClang, "ios_simulator", false, false, true},
+		{linuxClang, "tvos", false, false, true},
 		{linux, "android_arm64", true, false, false},
 		{linux, "miniprogram_wechat", true, false, true},
 		{oldGo, "windows_x64", false, true, false},

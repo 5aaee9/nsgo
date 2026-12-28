@@ -44,6 +44,18 @@ nsgo build -target ios -channel store
 - `nsgo build` uses the cached profiles automatically when the matching `sign.*` fields are unset; explicit `sign.*` settings and flags still take precedence.
 - A capability `nsgo.yaml` asks for that an existing profile lacks regenerates that profile alone. App Group and iCloud container identifiers still have to exist and be assigned in the Apple Developer Portal.
 
+## Sign iOS packages on Linux
+
+On Linux `build` signs iOS packages with [rcodesign](https://github.com/indygreg/apple-platform-rs/releases), which has to be on PATH, and the key of a certificate that `sign.profile` lists:
+
+```sh
+export NSGO_APPLE_CERTIFICATE=distribution.p12  # or its base64
+export NSGO_APPLE_CERTIFICATE_PASSWORD=...
+nsgo build -target ios
+```
+
+Without `NSGO_APPLE_CERTIFICATE` it takes the certificate that `nsgo sign` created on the same machine. `sign.identity` names one in a Mac's keychain, and changes nothing here.
+
 ## Sign Windows packages
 
 `sign.certificate`, a `.pfx`, signs the executable, its libraries, the installer and the MSIX. Signing runs in Go, so a Mac signs Windows builds without the Windows SDK:

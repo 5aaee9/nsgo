@@ -142,7 +142,11 @@ func addIOSKeyboard(ctx context.Context, p *project, app string, env []string, s
 		return fmt.Errorf("the keyboard extension needs CC in the build environment")
 	}
 	executable := filepath.Join(appex, keyboardExecutable)
-	if err := run(ctx, cc[0], shareLinkArgs(cc[1:], archive, executable)...); err != nil {
+	args, err = iosExtensionLinkArgs(ctx, dir, shareLinkArgs(cc[1:], archive, executable), archive, p.Dir, env, tags, overlayFile, p.Keyboard.Main, map[string]string{filepath.Base(overlaySrc): overlaySrc})
+	if err != nil {
+		return err
+	}
+	if err := run(ctx, cc[0], args...); err != nil {
 		return err
 	}
 	if err := checkShareEntry(executable); err != nil {
@@ -252,5 +256,5 @@ func signIOSKeyboard(ctx context.Context, p *project, app, identity string) erro
 		return err
 	}
 	defer os.Remove(ents)
-	return run(ctx, "codesign", "--force", "--sign", identity, "--entitlements", ents, "--generate-entitlement-der", appex)
+	return signDeviceBundle(ctx, appex, identity, ents)
 }

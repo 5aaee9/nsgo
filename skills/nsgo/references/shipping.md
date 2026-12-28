@@ -99,6 +99,8 @@ Non-store macOS `nsgo build` packages stay unsigned when `-sign` / `sign.identit
 
 Run `nsgo sign [-target ios,tvos,watchos,macos] [-dry-run]` before an Apple store build to register missing bundle IDs for the app and its extensions, enable their `nsgo.yaml` capabilities, select or create distribution (and macOS installer) certificates, and cache App Store provisioning profiles under the user cache directory; `nsgo build` uses those cached profiles automatically whenever the matching `sign.*` fields are unset, and re-running `nsgo sign` regenerates only profiles lacking newly requested capabilities ([App Store Connect signing](https://nsgo.dev/docs/building/signing.md#app-store-connect-signing)).
 
+`nsgo build -target ios` also runs on Linux, with clang and lld 16 or newer in place of Xcode; there `rcodesign` signs, with `NSGO_APPLE_CERTIFICATE` or the certificate `nsgo sign` created. Apps with purchases, age ranges, widgets, Live Activities, asset packs or C code, simulators, tvOS, watchOS and App Store uploads still need a Mac ([iOS on Linux](https://nsgo.dev/docs/building.md#ios-on-linux)).
+
 Linux store builds write an installable `.flatpak` in Go alongside the archive and `flatpak/<id>.yml` for flatpak-builder/Flathub. Install with `flatpak install --user ./<bundle>.flatpak`; use a configured remote for GNOME runtime dependencies.
 
 Android store builds require API 36 or higher. Record outstanding store questionnaires in `compliance` and declare Apple's export compliance in `apple.info` ([Store compliance](https://nsgo.dev/docs/building/stores.md#store-compliance)).
