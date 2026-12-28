@@ -3335,7 +3335,7 @@ func encodeBatchWithImageCache(w *writer, b *driver.MountBatch, first, sendScrol
 			}
 			w.u64(uint64(at))
 			w.byte(byte(n.Repeat))
-			w.str(notificationActionsJSON(n.Actions))
+			w.str(notificationOptionsJSON(n))
 			// The sound's file in the APK's assets, "" for the default.
 			w.str(n.Sound.File)
 		case driver.ItemCloseNotification:
