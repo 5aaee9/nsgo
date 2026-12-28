@@ -426,11 +426,12 @@ func writeIOSAssets(ctx context.Context, p *project, sys *appleOS, app string, s
 	return compileAssets(ctx, inputs, name, app, sdk, minimum, idioms)
 }
 
-// iosIconFiles are an app icon's files without an asset catalog: the home screen's sizes in pixels, which iOS scales down for its other places, by the idiom of the devices that add them.
+// iosIconFiles are an app icon's files without an asset catalog: the home screen's sizes in pixels, which iOS scales down for its other places, by the idiom of the devices that add them. Every app has the size a catalog holds, as iOS 26 and later give an icon their glass look only from a large image.
 var iosIconFiles = []struct {
 	idiom, name, suffix string
 	size                int
 }{
+	{"", "AppIcon1024x1024", "", 1024},
 	{"iphone", "AppIcon60x60", "@2x", 120},
 	{"iphone", "AppIcon60x60", "@3x", 180},
 	{"ipad", "AppIcon76x76", "@2x~ipad", 152},
@@ -459,9 +460,9 @@ func writeIOSIconFiles(ctx context.Context, p *project, app string, idioms []str
 	img = fullBleedIcon(img)
 	icons := map[string]any{}
 	var names []any
-	for _, idiom := range idioms {
+	for i, idiom := range idioms {
 		for _, f := range iosIconFiles {
-			if f.idiom != idiom {
+			if f.idiom != idiom && (f.idiom != "" || i > 0) {
 				continue
 			}
 			if err := os.WriteFile(filepath.Join(app, f.name+f.suffix+".png"), scaledPNG(img, f.size), 0o644); err != nil {
