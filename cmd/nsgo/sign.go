@@ -491,10 +491,14 @@ func (p *project) hardenedEntitlements() map[string]any {
 
 // signForStore signs an iOS or tvOS device build with the project's provisioning
 // profile, which it embeds and takes the entitlements from. Without a
-// profile the package stays unsigned, for the developer to sign.
+// profile the package stays unsigned, for the developer to sign, or with
+// -sign - an iOS build is signed ad hoc for sideloading (signIOSAdHoc).
 func signForStore(ctx context.Context, p *project, sys *appleOS, app string) error {
 	p = p.withCachedAppleProfiles(sys.target)
 	if p.Sign.Profile == "" {
+		if sys == iOS && p.Sign.Identity == "-" {
+			return signIOSAdHoc(ctx, p, app)
+		}
 		detailIn(ctx, "unsigned: set sign.profile to install it on devices or upload it")
 		return nil
 	}

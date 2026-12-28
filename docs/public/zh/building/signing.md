@@ -37,6 +37,12 @@ nsgo build -target ios
 
 没有设置 `NSGO_APPLE_CERTIFICATE` 时，使用 `nsgo sign` 在同一台机器上创建的证书。`sign.identity` 指的是 Mac 钥匙串中的证书，在这里不起作用。
 
+## 为旁加载的 iOS 包签名
+
+AltStore、SideStore 等旁加载工具会用用户的 Apple ID 重新为 IPA 签名，并按应用及其扩展签名中声明的 app group 去注册，所以未签名的 IPA 会失去分享扩展、小组件和轻 App 共享存储。没有 `sign.profile` 时，`nsgo build -target ios -sign -` 会改为临时签名（Mac 上用 codesign，其他系统用 rcodesign）：每个 bundle 声明自己用到的 app group，包里不含团队信息和描述文件。
+
+旁加载工具会在每个 group 后面加上团队 ID，并把注册好的 group 写进 `Info.plist` 的 `ALTAppGroups`。应用和扩展会打开其中由自己的 group 加上团队 ID 构成的那一项，没有时使用构建时的 group。
+
 ## 为 Windows 包签名
 
 `sign.certificate`（一个 `.pfx`）为可执行文件、它的库、安装程序和 MSIX 签名。签名在 Go 中完成，所以 Mac 不需要 Windows SDK 就能为 Windows 构建签名：

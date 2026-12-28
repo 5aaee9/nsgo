@@ -19,7 +19,7 @@ import (
 	"github.com/nsgo-dev/nsgo/cmd/nsgo/apk"
 )
 
-// signDeviceBundle signs an app, extension or framework for devices with identity, claiming the entitlements in the file ents unless ents is empty. The code inside the bundle is signed before it.
+// signDeviceBundle signs an app, extension or framework for devices with identity, or ad hoc when identity is "-", claiming the entitlements in the file ents unless ents is empty. The code inside the bundle is signed before it.
 func signDeviceBundle(ctx context.Context, bundle, identity, ents string) error {
 	if withXcode(ctx) {
 		args := []string{"--force", "--sign", identity}
@@ -28,18 +28,23 @@ func signDeviceBundle(ctx context.Context, bundle, identity, ents string) error 
 		}
 		return run(ctx, "codesign", append(args, bundle)...)
 	}
-	key, err := appleSigningKey([]string{identity})
-	if err != nil {
-		return err
-	}
-	private, err := x509.MarshalPKCS8PrivateKey(key.Private)
-	if err != nil {
-		return err
-	}
-	// The key goes over stdin, so that it is never on disk or in the process list.
-	id := append(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: key.Cert.Raw})...)
 	// Naming a configuration file keeps the user's own from changing the signature.
-	args := []string{"sign", "--config-file", os.DevNull, "--pem-file", "/dev/stdin", "--timestamp-url", "none", "--shallow"}
+	args := []string{"sign", "--config-file", os.DevNull}
+	var id []byte
+	if identity != "-" {
+		key, err := appleSigningKey([]string{identity})
+		if err != nil {
+			return err
+		}
+		private, err := x509.MarshalPKCS8PrivateKey(key.Private)
+		if err != nil {
+			return err
+		}
+		// The key goes over stdin, so that it is never on disk or in the process list.
+		id = append(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: key.Cert.Raw})...)
+		args = append(args, "--pem-file", "/dev/stdin", "--timestamp-url", "none")
+	}
+	args = append(args, "--shallow")
 	if ents != "" {
 		args = append(args, "--entitlements-xml-file", ents)
 	}
@@ -52,6 +57,47 @@ func signDeviceBundle(ctx context.Context, bundle, identity, ents string) error 
 		return fmt.Errorf("rcodesign %s: %w\n%s", strings.Join(args, " "), err, out)
 	}
 	return nil
+}
+
+// signIOSAdHoc signs an iOS device build ad hoc, from the inside out, for AltStore, SideStore and other sideloaders, which sign it again with the user's team: they register the app groups that the app's and its extensions' signatures claim, and list what they registered under appgroup.ProvisionedKey, where the app finds its group. No team or provisioning profile goes into the package.
+func signIOSAdHoc(ctx context.Context, p *project, app string) error {
+	detailIn(ctx, "sign ad hoc, for sideloading")
+	stage(ctx, "signing")
+	if err := signFrameworks(ctx, app, "-"); err != nil {
+		return err
+	}
+	var group map[string]any
+	if p.needsIOSAppGroup() || p.iosAssetPacks() {
+		group = p.groupEntitlements()
+	}
+	nested, err := filepath.Glob(filepath.Join(app, "PlugIns", "*.appex"))
+	if err != nil {
+		return err
+	}
+	extensions, _ := filepath.Glob(filepath.Join(app, "Extensions", "*.appex"))
+	clips, _ := filepath.Glob(filepath.Join(app, "AppClips", "*.app"))
+	for _, bundle := range append(append(nested, extensions...), clips...) {
+		if err := signFrameworks(ctx, bundle, "-"); err != nil {
+			return err
+		}
+		if err := signAdHocWith(ctx, bundle, group); err != nil {
+			return err
+		}
+	}
+	return signAdHocWith(ctx, app, group)
+}
+
+// signAdHocWith signs bundle ad hoc, claiming entitlements unless there are none.
+func signAdHocWith(ctx context.Context, bundle string, entitlements map[string]any) error {
+	if len(entitlements) == 0 {
+		return signDeviceBundle(ctx, bundle, "-", "")
+	}
+	ents, err := writeEntitlements(entitlements)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(ents)
+	return signDeviceBundle(ctx, bundle, "-", ents)
 }
 
 // appleSigningKey finds the key of one of the certificates whose SHA-1s are given: NSGO_APPLE_CERTIFICATE's when it is set, else one nsgo sign created and keeps in its cache.

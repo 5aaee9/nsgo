@@ -11,7 +11,7 @@ Name your signing files in `nsgo.yaml`:
 
 ```yaml
 sign:
-  identity: "Apple Development: you@example.com (ABCDE12345)"  # signs the macOS app; omit to leave unsigned, or pass -sign - for ad hoc
+  identity: "Apple Development: you@example.com (ABCDE12345)"  # signs the macOS app; omit to leave unsigned, or pass -sign - for ad hoc, also for a sideloaded IPA
   profile: assets/AppStore.mobileprovision  # signs the iOS, tvOS or watchOS stub IPA
   keystore: assets/release.p12              # signs APKs, with key_alias
   certificate: assets/codesign.pfx          # signs the Windows app and its installer
@@ -55,6 +55,12 @@ nsgo build -target ios
 ```
 
 Without `NSGO_APPLE_CERTIFICATE` it takes the certificate that `nsgo sign` created on the same machine. `sign.identity` names one in a Mac's keychain, and changes nothing here.
+
+## Sign iOS packages for sideloading
+
+AltStore, SideStore and other sideloaders sign an IPA again with the user's Apple ID. They register the app groups that the app's and its extensions' signatures claim, so an unsigned IPA loses its share extension, widgets and App Clip storage. Without `sign.profile`, `nsgo build -target ios -sign -` signs the IPA ad hoc instead, with codesign on a Mac and rcodesign elsewhere: each bundle claims the app group it uses, and no team or provisioning profile goes in.
+
+The sideloader adds the team's identifier to each group and lists the groups it registered under `ALTAppGroups` in `Info.plist`. The app and its extensions open the group listed there that extends their own, and the group they were built with otherwise.
 
 ## Sign Windows packages
 

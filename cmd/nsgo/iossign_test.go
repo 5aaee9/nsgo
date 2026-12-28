@@ -188,3 +188,58 @@ func checkPEM(t *testing.T, path string, key *rsa.PrivateKey, cert *x509.Certifi
 		t.Errorf("%s holds another certificate, %v", filepath.Base(path), err)
 	}
 }
+
+// With -sign - and no profile, an iOS device build is signed ad hoc, from the inside out, without a key, its app and share extension claiming the app group they share, for sideloaders to register.
+func TestSignIOSAdHoc(t *testing.T) {
+	setMacHost(t, false)
+	dir := t.TempDir()
+	p := &project{Name: "App", ID: "dev.example.app"}
+	p.Apple.ShareTypes = []string{"public.url"}
+	p.Sign.Identity = "-"
+	app := filepath.Join(dir, "App.app")
+	for _, bundle := range []string{filepath.Join(app, "Frameworks", "Fixture.framework"), iosSharePath(app)} {
+		if err := os.MkdirAll(bundle, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := t.TempDir()
+	t.Setenv("LOG", log)
+	fakeTools(t, false, map[string]string{"rcodesign": fakeRcodesign})
+	if err := signForStore(t.Context(), p, iOS, app); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(log, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Split(strings.TrimSpace(string(data)), "\n")
+	var order []string
+	for _, call := range calls {
+		if strings.Contains(call, "--pem-file") {
+			t.Errorf("signed with a key: %s", call)
+		}
+		order = append(order, strings.Fields(call)[0])
+	}
+	if want := []string{"Fixture.framework", filepath.Base(iosSharePath(app)), "App.app"}; !slices.Equal(order, want) {
+		t.Errorf("signed %q, want %q", order, want)
+	}
+	for _, name := range []string{filepath.Base(iosSharePath(app)), "App.app"} {
+		ents := readPlist(t, filepath.Join(log, name+".plist"))
+		if groups, _ := ents["com.apple.security.application-groups"].([]any); !slices.Equal(groups, []any{p.appGroup()}) || len(ents) != 1 {
+			t.Errorf("%s claims %v, want only the app group %s", name, ents, p.appGroup())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(app, "embedded.mobileprovision")); err == nil {
+		t.Error("an ad hoc build embeds a provisioning profile")
+	}
+
+	// Without -sign -, the build stays unsigned.
+	p.Sign.Identity = ""
+	os.Remove(filepath.Join(log, "calls"))
+	if err := signForStore(t.Context(), p, iOS, app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(log, "calls")); err == nil {
+		t.Error("an unsigned build was signed")
+	}
+}
