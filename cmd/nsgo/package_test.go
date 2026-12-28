@@ -1,10 +1,14 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestProfilesSignTheirBundleIDs(t *testing.T) {
@@ -117,5 +121,47 @@ func TestIdentityAloneLeavesIOSUnsigned(t *testing.T) {
 	p := &project{Sign: signing{Identity: "Apple Development: someone"}}
 	if err := signForStore(t.Context(), p, iOS, t.TempDir()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// With SOURCE_DATE_EPOCH set, an IPA does not depend on when its app was built.
+func TestIPASourceDateEpoch(t *testing.T) {
+	epoch := time.Unix(1700000000, 0)
+	t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
+	app := filepath.Join(t.TempDir(), "Fixture.app")
+	writeFiles(t, app, map[string]string{"Fixture": "executable", "PlugIns/Share.appex/Info.plist": "<plist/>"})
+	pack := func(built time.Time) []byte {
+		t.Helper()
+		err := filepath.WalkDir(app, func(path string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Chtimes(path, built, built)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ipa := filepath.Join(t.TempDir(), "Fixture.ipa")
+		if err := writeIPA(app, ipa); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(ipa)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	data := pack(epoch.Add(time.Hour))
+	if !bytes.Equal(data, pack(epoch.Add(2*time.Hour))) {
+		t.Fatal("two builds of one app differ")
+	}
+	ipa, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range ipa.File {
+		if !file.Modified.Equal(epoch) {
+			t.Errorf("%s has the time %v", file.Name, file.Modified)
+		}
 	}
 }

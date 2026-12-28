@@ -42,7 +42,7 @@ Der Web-Build enthält vorkomprimierte `.wasm.br` und `.wasm.gz`; wie man sie au
 
 ## Festgelegte Paketierungs-Downloads
 
-`nsgo fetch -target linux_x64,macos_arm64,windows_x64` listet die Dateien, die `build` zum Paketieren herunterlädt, mit URLs und Prüfsummen. Für Offline-CI lege sie in einen Ordner und richte `NSGO_DOWNLOADS_DIR` darauf. Das deckt keine Go-Module und keine [nativen Dateien von Bibliotheken](../libraries.md#bibliotheken-aus-go-paketen) ab.
+`nsgo fetch -target linux_x64,macos_arm64,windows_x64` listet die Dateien, die `build` zum Paketieren herunterlädt, mit URLs und Prüfsummen. Mit dem Verzeichnis einer App, etwa `nsgo fetch -target ios .`, listet es auch die [nativen Dateien ihrer Bibliotheken](../libraries.md#bibliotheken-aus-go-paketen). Für Offline-CI lege sie unter den gelisteten Namen in einen Ordner und richte `NSGO_DOWNLOADS_DIR` darauf. Das deckt keine Go-Module ab.
 
 In GitHub Actions lädt [setup-nsgo](https://github.com/nsgo-dev/setup-nsgo) mit `fetch: linux_x64,macos_arm64,windows_x64` sie nach `NSGO_DOWNLOADS_DIR`, prüft ihre Prüfsummen und speichert sie im Cache.
 

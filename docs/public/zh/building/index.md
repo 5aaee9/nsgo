@@ -58,7 +58,7 @@ nsgo build -target ios
 
 ## 固定的打包下载
 
-`nsgo fetch -target linux_x64,macos_arm64,windows_x64` 列出 `build` 打包时要下载的文件，以及它们的 URL 和校验和。离线 CI 中，把它们放进一个目录，并让 `NSGO_DOWNLOADS_DIR` 指向它。这不包括 Go 模块和[库的原生文件](../libraries.md#go-包中的原生库)。
+`nsgo fetch -target linux_x64,macos_arm64,windows_x64` 列出 `build` 打包时要下载的文件，以及它们的 URL 和校验和。指定应用的目录时，例如 `nsgo fetch -target ios .`，还会列出应用所用[库的原生文件](../libraries.md#go-包中的原生库)。离线 CI 中，把它们按列出的名称放进一个目录，并让 `NSGO_DOWNLOADS_DIR` 指向它。这不包括 Go 模块。
 
 在 GitHub Actions 中，给 [setup-nsgo](https://github.com/nsgo-dev/setup-nsgo) 设置 `fetch: linux_x64,macos_arm64,windows_x64`，它会把这些文件下载到 `NSGO_DOWNLOADS_DIR`，校验固定的校验和并缓存。
 

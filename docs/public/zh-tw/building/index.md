@@ -42,7 +42,7 @@ Web 建置包含預壓縮的 `.wasm.br` 和 `.wasm.gz`；怎樣提供它們見[�
 
 ## 固定的打包下載
 
-`nsgo fetch -target linux_x64,macos_arm64,windows_x64` 列出 `build` 打包時要下載的檔案，以及它們的 URL 和校驗和。離線 CI 中，把它們放進一個目錄，並讓 `NSGO_DOWNLOADS_DIR` 指向它。這不包括 Go 模組和[程式庫的原生檔案](../libraries.md#go-包中的原生函式庫)。
+`nsgo fetch -target linux_x64,macos_arm64,windows_x64` 列出 `build` 打包時要下載的檔案，以及它們的 URL 和校驗和。指定應用程式的目錄時，例如 `nsgo fetch -target ios .`，還會列出應用程式所用[程式庫的原生檔案](../libraries.md#go-包中的原生函式庫)。離線 CI 中，把它們依列出的名稱放進一個目錄，並讓 `NSGO_DOWNLOADS_DIR` 指向它。這不包括 Go 模組。
 
 在 GitHub Actions 中，為 [setup-nsgo](https://github.com/nsgo-dev/setup-nsgo) 設定 `fetch: linux_x64,macos_arm64,windows_x64`，它會把這些檔案下載到 `NSGO_DOWNLOADS_DIR`，驗證固定的雜湊值並快取。
 

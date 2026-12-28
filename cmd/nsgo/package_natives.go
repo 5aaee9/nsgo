@@ -338,9 +338,45 @@ func (p *project) addPackageNatives(pkg licensePackage, target string, sources m
 	return nil
 }
 
+// nativePins lists the native libraries that a release build for target downloads, without needing target's toolchain. A library's digest is its file name, since each target's file can have the same name.
+func (p *project) nativePins(ctx context.Context, target string) ([]pinned, error) {
+	p.buildReleaseTags = p.buildReleaseTags || p.channel() == channelStore || p.channel() == channelSteam
+	listings, err := addTargetSlicesFor(p.Build.Cgo, target)
+	if err != nil {
+		return nil, err
+	}
+	var pins []pinned
+	for _, listing := range listings {
+		if listing.nativeTarget == "" {
+			continue
+		}
+		tags, err := goTags(ctx, p, listing.env, listing.tags...)
+		if err != nil {
+			return nil, err
+		}
+		p.nativeLibraries, p.nativeLinuxDeps = map[string][]nativeLibrary{}, map[string][]nativeLinuxDeps{}
+		if _, err := p.listLicenseSources(ctx, listing.nativeTarget, listing.env, tags, nil, "", map[string]*licenseSource{}); err != nil {
+			return nil, err
+		}
+		for _, library := range p.nativeLibraries[listing.nativeTarget] {
+			if library.URL != "" {
+				pins = append(pins, pinned{name: library.SHA256, url: library.URL, sha256: library.SHA256})
+			}
+		}
+	}
+	return pins, nil
+}
+
 func (library nativeLibrary) source(ctx context.Context) (string, error) {
 	if library.Path != "" {
 		return packageNativePath(library.packageDir, library.Path)
+	}
+	// The folder may be read-only or hold only packaging downloads, so what it lacks goes to the cache.
+	if dir := os.Getenv(downloadsDirEnv); dir != "" {
+		path := filepath.Join(dir, library.SHA256)
+		if err := verifyNativeChecksum(path, library.SHA256); err == nil {
+			return path, nil
+		}
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -401,7 +437,7 @@ func (library nativeLibrary) fetch(ctx context.Context, dir string) (string, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("download native library %s: %w", library.Name, err)
+		return "", fmt.Errorf("download native library %s: %w (to build offline, put the files nsgo fetch lists in %s)", library.Name, err, downloadsDirEnv)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

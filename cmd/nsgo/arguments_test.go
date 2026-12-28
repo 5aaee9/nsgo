@@ -68,7 +68,7 @@ func TestCommandsRefuseTrailingArguments(t *testing.T) {
 		{[]string{"keygen", "extra"}, "takes no positional arguments"},
 		{[]string{"certify", "-key", "k"}, "run nsgo tsx certify"},
 		{[]string{"verify", "app.nsgopkg"}, "run nsgo tsx verify"},
-		{[]string{"fetch", "-target", "linux_x64", "extra"}, "takes no positional arguments"},
+		{[]string{"fetch", "-target", "linux_x64", "app", "extra"}, "takes one path"},
 		{[]string{"fetch"}, "fetch: set -target"},
 		{[]string{"fetch", "-target", "linux_x64,unknown"}, `unknown target "unknown"`},
 	} {

@@ -93,10 +93,10 @@ func TestExtensionOnPath(t *testing.T) {
 }
 
 func TestBuiltinCommandsWinOverExtensions(t *testing.T) {
-	for _, name := range []string{"doctor", "fetch"} {
+	for name, want := range map[string]string{"doctor": "takes no positional arguments", "fetch": "set -target"} {
 		bin := demoOnPath(t, name)
 		out, code := runNsgo(t, t.TempDir(), bin, []string{"NSGO_TEST_EXTENSION=1"}, name, "extra")
-		if code != 1 || !strings.Contains(out, "takes no positional arguments") {
+		if code != 1 || !strings.Contains(out, want) {
 			t.Fatalf("exit %d, output %s; want the built-in %s's error", code, out, name)
 		}
 		out, _ = runNsgo(t, t.TempDir(), bin, nil, "help")

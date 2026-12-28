@@ -42,7 +42,7 @@ nsgo build
 
 ## Закреплённые загрузки для упаковки
 
-`nsgo fetch -target linux_x64,macos_arm64,windows_x64` перечисляет файлы, которые `build` скачивает для упаковки, с URL и контрольными суммами. Для офлайн-CI положите их в папку и укажите её в `NSGO_DOWNLOADS_DIR`. Это не касается модулей Go и [нативных файлов библиотек](../libraries.md#библиотеки-из-пакетов-go).
+`nsgo fetch -target linux_x64,macos_arm64,windows_x64` перечисляет файлы, которые `build` скачивает для упаковки, с URL и контрольными суммами. С каталогом приложения, например `nsgo fetch -target ios .`, команда перечисляет и [нативные файлы его библиотек](../libraries.md#библиотеки-из-пакетов-go). Для офлайн-CI положите их в папку под перечисленными именами и укажите её в `NSGO_DOWNLOADS_DIR`. Это не касается модулей Go.
 
 В GitHub Actions [setup-nsgo](https://github.com/nsgo-dev/setup-nsgo) с `fetch: linux_x64,macos_arm64,windows_x64` скачивает их в `NSGO_DOWNLOADS_DIR`, проверяет контрольные суммы и кэширует.
 

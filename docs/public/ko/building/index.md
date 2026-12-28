@@ -41,7 +41,7 @@ nsgo build
 
 ## 고정된 패키징 다운로드
 
-`nsgo fetch -target linux_x64,macos_arm64,windows_x64`는 `build`가 패키징을 위해 내려받는 파일을 URL과 체크섬과 함께 나열합니다. 오프라인 CI에서는 그 파일들을 폴더에 넣고 `NSGO_DOWNLOADS_DIR`로 가리킵니다. Go 모듈과 [라이브러리의 네이티브 파일](../libraries.md#go-패키지의-네이티브-코드)은 포함되지 않습니다.
+`nsgo fetch -target linux_x64,macos_arm64,windows_x64`는 `build`가 패키징을 위해 내려받는 파일을 URL과 체크섬과 함께 나열합니다. `nsgo fetch -target ios .`처럼 앱 디렉터리를 지정하면 앱이 쓰는 [라이브러리의 네이티브 파일](../libraries.md#go-패키지의-네이티브-코드)도 나열합니다. 오프라인 CI에서는 그 파일들을 나열된 이름으로 폴더에 넣고 `NSGO_DOWNLOADS_DIR`로 가리킵니다. Go 모듈은 포함되지 않습니다.
 
 GitHub Actions에서는 [setup-nsgo](https://github.com/nsgo-dev/setup-nsgo)에 `fetch: linux_x64,macos_arm64,windows_x64`를 지정하면 이 파일들을 `NSGO_DOWNLOADS_DIR`에 내려받고 체크섬을 확인한 뒤 캐시합니다.
 
