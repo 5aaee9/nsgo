@@ -310,6 +310,7 @@ type MotionSpec struct {
 type Motion struct {
 	cx     *Scope
 	values [motionChannels]*AnimatedValue
+	rest   [motionChannels]float64
 	style  AnimatedStyle
 }
 
@@ -319,11 +320,14 @@ type Motion struct {
 func NewMotion(cx *Scope, enter *MotionSpec) *Motion {
 	m := &Motion{cx: cx}
 	for c := range motionChannels {
-		m.values[c] = NewAnimatedValue(cx, MotionChannel(c).identity())
+		id := MotionChannel(c).identity()
+		m.rest[c] = id
+		m.values[c] = NewAnimatedValue(cx, id)
 	}
 	if enter != nil {
 		for _, tr := range enter.Tracks {
-			if start, _, ok := keyframeEnds(tr.Stops, enter.Timing); ok && tr.Channel < motionChannels {
+			if start, end, ok := keyframeEnds(tr.Stops, enter.Timing); ok && tr.Channel < motionChannels {
+				m.rest[tr.Channel] = end
 				m.values[tr.Channel].Set(start)
 			}
 		}
@@ -378,9 +382,35 @@ func (m *Motion) Play(spec MotionSpec, done func(finished bool)) *AnimationRun {
 
 // Exit plays spec as the motion's view leaves the Presence branch it is
 // in (Scope.OnExit), which keeps the view until spec ends: a sheet or a
-// toast built with an exit leaves with it, whatever removes it.
+// toast built with an exit leaves with it, whatever removes it. In a
+// Reversible Presence, returning brings spec's channels back to their
+// resting values.
 func (m *Motion) Exit(spec MotionSpec) {
 	m.cx.OnExit(func(done func()) { m.Play(spec, func(bool) { done() }) })
+	m.cx.OnReturn(func() {
+		reduced := m.cx.Env().reduce.GetUntracked()
+		d := spec.Timing.Duration
+		if d <= 0 {
+			d = 300 * time.Millisecond
+		}
+		easing := spec.Timing.Easing.Reversed()
+		var steps []*Animation
+		for _, tr := range spec.Tracks {
+			if tr.Channel >= motionChannels || len(tr.Stops) == 0 {
+				continue
+			}
+			v := m.values[tr.Channel]
+			to := m.rest[tr.Channel]
+			if reduced {
+				steps = append(steps, jump(v, to))
+				continue
+			}
+			steps = append(steps, Timing(v, to, TimingConfig{Duration: d, Easing: easing}))
+		}
+		if len(steps) > 0 {
+			m.cx.StartAnimation(Parallel(steps...), nil)
+		}
+	})
 }
 
 // MotionKind is what a preset is for.

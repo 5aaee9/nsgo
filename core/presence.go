@@ -1,20 +1,26 @@
 package core
 
+import "slices"
+
 // Presence is Show whose branches leave with their exits, as gpui-base's
 // Presence and Motion's AnimatePresence: when When changes, the branch it
 // held stays in the region, before the one built for the new value, until
 // every exit its parts registered with Scope.OnExit has called done. A
 // branch whose parts registered none goes at once, as Show's does.
 //
-// A leaving branch never comes back: if When changes back before it is
-// gone, a new branch is built beside it. With Wait, the new branch is
-// built only once the branches leaving are gone, as AnimatePresence's
-// wait mode, so in-flow content never shows twice.
+// By default, a leaving branch never comes back: if When changes back
+// before it is gone, a new branch is built beside it. With Reversible,
+// a branch still leaving comes back in place instead. With Wait, the
+// new branch is built only once the branches leaving are gone, as
+// AnimatePresence's wait mode, so in-flow content never shows twice.
 type Presence struct {
 	When func() bool
 	Then func(cx *Scope) Node
 	Else func(cx *Scope) Node
 	Wait bool
+	// Reversible brings a branch still leaving back in place when its value
+	// returns, instead of building another beside it.
+	Reversible bool
 }
 
 // Render implements Node.
@@ -26,6 +32,9 @@ type PresenceOf[K comparable] struct {
 	Content    func(cx *Scope, key K) Node
 	Wait       bool
 	MaxLeaving int
+	// Reversible brings a branch still leaving back in place when its value
+	// returns, instead of building another beside it.
+	Reversible bool
 }
 
 // Render implements Node.
@@ -40,7 +49,11 @@ type presenceBranch struct {
 	scope   *Scope
 	node    *node
 	present *Signal[bool]
+	value   any
+	seq     int
+	run     uint64
 	exits   []func(done func())
+	returns []func()
 	left    int  // exits still playing
 	gone    bool // disposed
 }
@@ -53,6 +66,16 @@ type presenceBranch struct {
 func (cx *Scope) OnExit(exit func(done func())) {
 	if b := presenceKey.Use(cx); b != nil && !b.gone {
 		b.exits = append(b.exits, exit)
+	}
+}
+
+// OnReturn runs fn when a Reversible Presence brings the branch cx is in back.
+func (cx *Scope) OnReturn(fn func()) {
+	if fn == nil {
+		return
+	}
+	if b := presenceKey.Use(cx); b != nil && !b.gone {
+		b.returns = append(b.returns, fn)
 	}
 }
 
@@ -75,7 +98,7 @@ func (p Presence) mount(t *Tree, region *node, owner *Scope) {
 			return p.Then
 		}
 		return p.Else
-	}, p.Wait, 0)
+	}, p.Wait, 0, p.Reversible)
 }
 
 // mount implements regionMounter as Presence's does, with a branch for each value of Key.
@@ -85,16 +108,31 @@ func (p PresenceOf[K]) mount(t *Tree, region *node, owner *Scope) {
 			return nil
 		}
 		return func(cx *Scope) Node { return p.Content(cx, value.(K)) }
-	}, p.Wait, p.MaxLeaving)
+	}, p.Wait, p.MaxLeaving, p.Reversible)
 }
 
 // mountPresence is the branches of a Presence or PresenceOf: content gives the function that builds the branch of a value of key, nil for none; past maxLeaving branches leaving, the oldest goes at once (0: no bound).
-func mountPresence(t *Tree, region *node, owner *Scope, key func() any, content func(value any) func(*Scope) Node, wait bool, maxLeaving int) {
+func mountPresence(t *Tree, region *node, owner *Scope, key func() any, content func(value any) func(*Scope) Node, wait bool, maxLeaving int, reversible bool) {
 	when := NewMemoFunc[any](owner, key, func(a, b any) bool { return a == b })
 	var cur *presenceBranch
 	var leaving []*presenceBranch
 	waiting := false // Wait holds the next branch until those leaving go
+	seq := 0
 	order := func() {
+		if reversible {
+			branches := make([]*presenceBranch, 0, len(leaving)+1)
+			branches = append(branches, leaving...)
+			if cur != nil {
+				branches = append(branches, cur)
+			}
+			slices.SortFunc(branches, func(a, b *presenceBranch) int { return a.seq - b.seq })
+			nodes := make([]*node, len(branches))
+			for i, b := range branches {
+				nodes[i] = b.node
+			}
+			t.setChildren(region, nodes)
+			return
+		}
 		nodes := make([]*node, 0, len(leaving)+1)
 		for _, b := range leaving {
 			nodes = append(nodes, b.node)
@@ -110,7 +148,8 @@ func mountPresence(t *Tree, region *node, owner *Scope, key func() any, content 
 		if fn == nil {
 			return
 		}
-		b := &presenceBranch{scope: &Scope{}}
+		seq++
+		b := &presenceBranch{scope: &Scope{}, value: value, seq: seq}
 		owner.adopt(b.scope)
 		b.present = NewSignal(b.scope, true)
 		b.node = t.newRegion(region, b.scope)
@@ -119,6 +158,28 @@ func mountPresence(t *Tree, region *node, owner *Scope, key func() any, content 
 			t.mount(b.scope, b.node, fn(b.scope))
 		})
 		cur = b
+	}
+	revive := func(value any) bool {
+		if !reversible {
+			return false
+		}
+		for i := len(leaving) - 1; i >= 0; i-- {
+			b := leaving[i]
+			if b.value != value {
+				continue
+			}
+			leaving = slices.Delete(leaving, i, i+1)
+			// Invalidate the leaving round's done callbacks before starting return callbacks.
+			b.run++
+			b.left = 0
+			cur, waiting = b, false
+			b.present.Set(true)
+			for _, fn := range slices.Clone(b.returns) {
+				t.within(b.scope, fn)
+			}
+			return true
+		}
+		return false
 	}
 	var remove func(b *presenceBranch)
 	remove = func(b *presenceBranch) {
@@ -152,14 +213,21 @@ func mountPresence(t *Tree, region *node, owner *Scope, key func() any, content 
 		}
 		leaving = append(leaving, b)
 		b.present.Set(false)
-		exits := b.exits
-		b.exits = nil
+		b.run++
+		run := b.run
+		var exits []func(done func())
+		if reversible {
+			exits = slices.Clone(b.exits)
+		} else {
+			exits = b.exits
+			b.exits = nil
+		}
 		b.left = len(exits)
 		for _, exit := range exits {
 			called := false
 			t.within(b.scope, func() {
 				exit(func() {
-					if called || b.gone {
+					if called || b.gone || b.run != run {
 						return
 					}
 					called = true
@@ -180,14 +248,18 @@ func mountPresence(t *Tree, region *node, owner *Scope, key func() any, content 
 				order()
 				return
 			}
-			if cur != nil {
-				b := cur
-				cur = nil
-				leave(b)
+			prev := cur
+			cur = nil
+			// Revive before leaving prev so MaxLeaving cannot evict the returning branch.
+			back := revive(value)
+			if prev != nil {
+				leave(prev)
 			}
-			if wait && len(leaving) > 0 {
+			switch {
+			case back:
+			case wait && len(leaving) > 0:
 				waiting = true
-			} else if !waiting {
+			case !waiting:
 				build(value)
 			}
 			order()
