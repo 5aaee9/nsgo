@@ -37,6 +37,12 @@ type listState struct {
 	count     int
 	estimated Points
 	columns   int
+	// A splice reads the old lines to anchor the viewport before rebuilding
+	// them from nextSpans. Uniform grids need none of these tables.
+	spanned          bool
+	spans, nextSpans []int32
+	lines            []int32 // first item of each line, then count
+	lineOf, colOf    []int32
 	// sizes are the items' measured main-axis sizes; NaN until measured.
 	sizes []Points
 	// freshBuf is a scratch buffer reused by spliceKept to avoid allocating a
@@ -192,6 +198,9 @@ func (s *listState) effective(i int) Points {
 }
 
 func (s *listState) rowCount() int {
+	if s.spanned {
+		return max(len(s.lines)-1, 0)
+	}
 	if s.columns <= 1 {
 		return s.count
 	}
@@ -199,6 +208,12 @@ func (s *listState) rowCount() int {
 }
 
 func (s *listState) rowOf(i int) int {
+	if s.spanned {
+		if i < 0 || i >= len(s.lineOf) {
+			return s.rowCount()
+		}
+		return int(s.lineOf[i])
+	}
 	if s.columns <= 1 {
 		return i
 	}
@@ -206,11 +221,27 @@ func (s *listState) rowOf(i int) int {
 }
 
 func (s *listState) columnOf(i int) int {
+	if s.spanned {
+		return int(s.colOf[i])
+	}
 	if s.columns <= 1 {
 		return 0
 	}
 	return i % s.columns
 }
+
+// rowStart is row r's first item, or count past the last row.
+func (s *listState) rowStart(r int) int {
+	if s.spanned {
+		if r >= s.rowCount() {
+			return s.count
+		}
+		return int(s.lines[r])
+	}
+	return min(r*s.columns, s.count)
+}
+
+func (s *listState) rowEnd(r int) int { return s.rowStart(r+1) - 1 }
 
 // rowSize is row r's size: its largest item.
 func (s *listState) rowSize(r int) Points {
@@ -221,13 +252,51 @@ func (s *listState) rowSize(r int) Points {
 		return 0
 	}
 	var m Points
-	for i := r * s.columns; i < min((r+1)*s.columns, len(s.sizes)); i++ {
+	for i, end := s.rowStart(r), min(s.rowStart(r+1), len(s.sizes)); i < end; i++ {
 		m = max(m, s.effective(i))
 	}
 	return m
 }
 
+func (s *listState) pack() {
+	s.spans = append(s.spans[:0], s.nextSpans[:min(len(s.nextSpans), s.count)]...)
+	for len(s.spans) < s.count {
+		s.spans = append(s.spans, 1)
+	}
+	s.lines, s.lineOf, s.colOf = s.lines[:0], s.lineOf[:0], s.colOf[:0]
+	col := s.columns
+	for i, span := range s.spans {
+		span = min(max(span, 1), int32(s.columns))
+		s.spans[i] = span
+		if int(span) > s.columns-col {
+			s.lines = append(s.lines, int32(i))
+			col = 0
+		}
+		s.lineOf = append(s.lineOf, int32(len(s.lines)-1))
+		s.colOf = append(s.colOf, int32(col))
+		col += int(span)
+	}
+	s.lines = append(s.lines, int32(s.count))
+}
+
+// respan keeps the first visible item in place when only the spans changed.
+func (s *listState) respan() {
+	if slices.Equal(s.spans, s.nextSpans) {
+		return
+	}
+	if s.viewport > 0 && s.pin == nil {
+		if i, off, ok := s.position(); ok {
+			s.pin = &listPin{index: i, viewOffset: -off, at: s.offset}
+		}
+	}
+	s.spliceRow, s.hasPrefetched = 0, false
+	s.rebuild()
+}
+
 func (s *listState) rebuild() {
+	if s.spanned {
+		s.pack()
+	}
 	n := s.rowCount()
 	if cap(s.rows.vals) >= n {
 		s.rows.vals = s.rows.vals[:n]
@@ -391,6 +460,16 @@ func (s *listState) column(cross Points, col int) (Points, Points) {
 	return s.crossStart + Points(col)*(w+s.crossGap), w
 }
 
+// itemColumn includes the gaps between the columns an item spans.
+func (s *listState) itemColumn(cross Points, i int) (Points, Points) {
+	x, w := s.column(cross, s.columnOf(i))
+	if s.spanned {
+		n := Points(s.spans[i])
+		w = w*n + s.crossGap*(n-1)
+	}
+	return x, w
+}
+
 // fullWidth is the span of the header, footer and empty cell across.
 func (s *listState) fullWidth(cross Points) (Points, Points) {
 	return s.crossStart, max(cross-s.crossStart-s.crossEnd, 0)
@@ -505,7 +584,7 @@ func (s *listState) spliceKept(at, removed, inserted int, kept keptIndex) {
 		top := s.naturalOffset()
 		bottom := top + s.viewport
 		row := s.rows.find(max(top-s.blocks().body, 0))
-		for i := min(row*s.columns, s.count-1); i < s.count && s.itemAt(i) < bottom; i++ {
+		for i := min(s.rowStart(row), s.count-1); i < s.count && s.itemAt(i) < bottom; i++ {
 			if to, ok := spliceStayed(i); ok {
 				anchor, moved, fromTop, anchored = i, to, s.itemAt(i)-top, true
 				break
@@ -1200,7 +1279,7 @@ func (s *listState) itemsIn(start, end Points) (first, last int, ok bool) {
 		firstRow--
 	}
 	lastRow := min(s.rows.find(max(end-body, 0)), s.rowCount()-1)
-	return firstRow * s.columns, min((lastRow+1)*s.columns-1, s.count-1), true
+	return s.rowStart(firstRow), s.rowEnd(lastRow), true
 }
 
 // overscan returns how far beyond the viewport, on each side, items stay
@@ -1266,7 +1345,7 @@ func (s *listState) lookahead() (first, last int, ok bool) {
 		}
 		from, to = lastRow+1, min(lastRow+prefetchLookahead, rows-1)
 	}
-	return from * s.columns, min((to+1)*s.columns-1, s.count-1), true
+	return s.rowStart(from), s.rowEnd(to), true
 }
 
 // prefetch returns the newly entered inclusive item ranges in the
@@ -1410,7 +1489,7 @@ func (s *listState) viewableItems() (first, last int, ok bool) {
 		return 0, 0, false
 	}
 	viewable := func(row int) bool {
-		start := s.itemAt(row * s.columns)
+		start := s.itemAt(s.rowStart(row))
 		size := s.rowSize(row)
 		end := start + size
 		if start >= top && end <= bottom {
@@ -1438,7 +1517,7 @@ func (s *listState) viewableItems() (first, last int, ok bool) {
 	if firstRow > lastRow {
 		return 0, 0, false
 	}
-	return firstRow * s.columns, min((lastRow+1)*s.columns-1, s.count-1), true
+	return s.rowStart(firstRow), s.rowEnd(lastRow), true
 }
 
 // listSplice returns how the keys changed from old to new: removed items

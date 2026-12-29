@@ -398,7 +398,7 @@ func (s *listState) reorderIndexed(d *indexedDiff) {
 		top := s.naturalOffset()
 		bottom := top + s.viewport
 		row := s.rows.find(max(top-s.blocks().body, 0))
-		for i := min(row*s.columns, s.count-1); i < s.count && s.itemAt(i) < bottom; i++ {
+		for i := min(s.rowStart(row), s.count-1); i < s.count && s.itemAt(i) < bottom; i++ {
 			if to, ok := d.stayed(i); ok {
 				anchor, moved, fromTop, anchored = i, to, s.itemAt(i)-top, true
 				break

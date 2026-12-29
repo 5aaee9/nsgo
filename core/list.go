@@ -27,7 +27,7 @@ type List struct {
 	Count func() int
 	// Key returns row i's identity, a comparable value such as an ID. With it, rows that stay keep their cells and sizes as rows come and go, and rows inserted or removed above the viewport keep the visible rows in place.
 	//
-	// Past 4,096 rows, the list compares only the rows near its live cells, as NSH's key_at does: rows away from the viewport keep their sizes only where they stayed in place or moved with it, and the others are measured again. Only Count and Key(0) are tracked then, so Key should read its rows through one source that every change of them notifies, such as a signal holding the whole list, not state of each row: a sort that leaves row 0 and the count alone is otherwise not seen.
+	// Past 4,096 rows, the list compares only the rows near its live cells, as NSH's key_at does: rows away from the viewport keep their sizes only where they stayed in place or moved with it, and the others are measured again. Of the keys, only Key(0) is tracked then, so Key should read its rows through one source that every change of them notifies, such as a signal holding the whole list, not state of each row: a sort that leaves row 0 and the count alone is otherwise not seen.
 	Key func(i int) any
 	// RowType returns row i's reusable cell kind, a comparable value such as
 	// a string or enum. When set, spare cells are pooled by type so lists
@@ -50,6 +50,11 @@ type List struct {
 	// NumColumns lays that many rows side by side across the list, each
 	// line of rows as long as its longest.
 	NumColumns int
+	// ColumnSpan returns how many columns row i takes, clamped to 1..NumColumns.
+	// A row that does not fit starts the next line. Return NumColumns for a
+	// full-width section header. The list reads every span when the rows change,
+	// so read them through the same source as Count. Ignored with one column.
+	ColumnSpan func(index int) int
 	// Horizontal lays rows along the x axis: from the right in a
 	// right-to-left layout, where the list opens at its right end. Offsets
 	// still count from the content's left, as Scroll's do.
@@ -342,7 +347,7 @@ type listNode struct {
 	extras [3]*node
 	st     listState
 	count  *Signal[int]
-	// guard is the computation that follows Count and Key and frees and binds cells for them: what runs in a cell waits for it.
+	// The guard follows Count, Key and ColumnSpan. What runs in a cell waits for it.
 	guard    *computation
 	keys     []any
 	prevKeys []any
@@ -510,6 +515,7 @@ func (t *Tree) mountList(cx *Scope, parent *node, l List) {
 	st := &ln.st
 	st.estimated, st.horizontal, st.gap, st.crossGap = ln.spec.EstimatedSize, l.Horizontal, l.Gap, l.ColumnGap
 	st.columns = max(l.NumColumns, 1)
+	st.spanned = l.ColumnSpan != nil && st.columns > 1
 	st.stickyOffset = l.StickyHeaderOffset
 	if l.StickyHeaderOffsetValue != nil {
 		st.stickyNode = l.StickyHeaderOffsetValue.AnimatedNodeID()
@@ -621,12 +627,22 @@ func (t *Tree) mountList(cx *Scope, parent *node, l List) {
 	ln.guard = newComputation(cx.current(), renderEffect, nil)
 	ln.guard.effect = func() {
 		n := max(l.Count(), 0)
+		if st.spanned {
+			st.nextSpans = st.nextSpans[:0]
+			for i := range n {
+				span := min(max(l.ColumnSpan(i), 1), st.columns)
+				st.nextSpans = append(st.nextSpans, int32(span))
+			}
+		}
 		if l.Key != nil {
 			ln.syncKeys(t, st.count, n, l.Key)
 		}
 		if n != st.count {
 			st.setCount(n)
 			ln.freeFrom(n)
+		}
+		if st.spanned {
+			st.respan()
 		}
 		ln.count.Set(n)
 		t.relayout(v)
@@ -1355,7 +1371,7 @@ func (t *Tree) updateList(v *node) bool {
 		} else {
 			at = naturalAt + leadRoom
 		}
-		x, w := st.column(cross, st.columnOf(i))
+		x, w := st.itemColumn(cross, i)
 		if t.placeCell(ln, c.node, at, size, x, w) {
 			changed = true
 		}
