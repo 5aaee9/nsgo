@@ -35,6 +35,7 @@ func (s *surface) applyDirection() {
 		objc.ID(apple.Class("UIView")).Send(sel("appearance")).Send(selSetSemantic, s.semantic())
 	}
 	s.directTree(s.native)
+	s.updateBackEdge()
 	for _, v := range s.views {
 		if v != nil && v.bar != nil {
 			// A covered screen's controller has its view outside the tree.

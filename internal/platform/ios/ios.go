@@ -361,7 +361,9 @@ type surface struct {
 	covering []*view
 	leaving  []*goneScreen
 	// history is how many entries back goes through (ItemHistory).
-	history int
+	history  int
+	edgeBack objc.ID
+	back     edgeBackState
 	// modals are those shown, oldest first; topmostCaptures are input-capturing Topmost overlays shown, oldest first; focusScope is the active capture overlay or modal (on an Apple TV); focused is the explicitly focused view, or tvOS focus engine's, and focusBack the one to give it back to as a scope goes.
 	modals, topmostCaptures        []*view
 	focusScope, focused, focusBack *view
@@ -520,6 +522,7 @@ func loadUIKit() {
 	common = append(common, navMethods()...)
 	registerGestures()
 	registerTouches()
+	registerBack()
 	registerNav()
 	registerSelection()
 	registerContent()
@@ -538,6 +541,7 @@ func loadUIKit() {
 		objc.MethodDef{Cmd: selApply, Fn: surfaceApply},
 		objc.MethodDef{Cmd: selTick, Fn: surfaceTick},
 		objc.MethodDef{Cmd: selDeadline, Fn: surfaceDeadline},
+		objc.MethodDef{Cmd: selEdgeBackAction, Fn: surfaceEdgeBack},
 		objc.MethodDef{Cmd: sel("traitCollectionDidChange:"), Fn: func(self objc.ID, cmd objc.SEL, previous objc.ID) {
 			apple.Super(self, cmd, previous)
 			if v := views[self]; v != nil {
@@ -1144,7 +1148,7 @@ func (s *surface) reconnect(scene objc.ID) {
 		runner.sendLaunchLinks()
 		runner.sendLaunchFiles()
 	}
-	if s.perf != nil || s.frameWanted.Load() || s.animatorWantsFrames() || len(s.motions) > 0 || len(s.transitions) > 0 {
+	if s.perf != nil || s.frameWanted.Load() || s.animatorWantsFrames() || len(s.motions) > 0 || len(s.transitions) > 0 || s.back.settling {
 		s.startTicking()
 	}
 }
@@ -1158,6 +1162,7 @@ func (s *surface) watch() {
 	s.native.Send(sel("addGestureRecognizer:"), watcher)
 	watcher.Send(selRelease)
 	s.addTracker()
+	s.watchBack()
 	s.watchHinge()
 	s.watchVerticalBarEdge()
 	s.headers = headerHeights()
@@ -2362,7 +2367,10 @@ func (s *surface) apply(b *driver.MountBatch) {
 				return
 			}
 			continue
-		case driver.ItemTitle, driver.ItemBackUnhandled, driver.ItemBackPreview, driver.ItemMenu:
+		case driver.ItemBackPreview:
+			s.applyBackPreview(it)
+			continue
+		case driver.ItemTitle, driver.ItemBackUnhandled, driver.ItemMenu:
 			continue
 		}
 		if int(it.ID) >= len(s.views) || s.views[it.ID] == nil {
@@ -2969,6 +2977,7 @@ func (s *surface) delete(v *view, kept bool) {
 		s.blockNative(nil)
 	}
 	s.clearTouchRoot(v.native)
+	s.dropBackView(v)
 	if s.fileDropTarget == v {
 		s.setFileDropTarget(nil)
 	}

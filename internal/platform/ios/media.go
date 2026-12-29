@@ -132,7 +132,7 @@ func (s *surface) applyFrameRate() {
 // animations' own when they are all it steps, else the screen's highest.
 // Batches apply as they land, so none waits for a slowed frame.
 func (s *surface) wantedPace() float64 {
-	if len(s.motions) > 0 || len(s.transitions) > 0 || len(s.ghosts) > 0 || s.frameWanted.Load() || len(s.borrowedFrames) > 0 || s.selecting != nil || s.perf != nil || s.pipFramePending {
+	if len(s.motions) > 0 || len(s.transitions) > 0 || len(s.ghosts) > 0 || s.back.settling || s.frameWanted.Load() || len(s.borrowedFrames) > 0 || s.selecting != nil || s.perf != nil || s.pipFramePending {
 		return 0
 	}
 	return s.animator.FrameRate()
@@ -258,16 +258,17 @@ func (s *surface) tick() {
 	defer s.reportGeometry()
 	if s.perf != nil {
 		s.perf.Vsync(time.Now(), time.Duration(apple.MsgFloat64(s.link, selDuration)*float64(time.Second)))
-		defer s.measuring(s.animatorWantsFrames() || len(s.motions) > 0 || len(s.transitions) > 0 || len(s.ghosts) > 0 || s.frameWanted.Load())()
+		defer s.measuring(s.animatorWantsFrames() || len(s.motions) > 0 || len(s.transitions) > 0 || len(s.ghosts) > 0 || s.back.settling || s.frameWanted.Load())()
 	}
 	now := s.clock()
-	contentAnimated := s.animatorWantsFrames() || len(s.motions) > 0 || len(s.transitions) > 0
+	contentAnimated := s.animatorWantsFrames() || len(s.motions) > 0 || len(s.transitions) > 0 || s.back.settling
 	if s.animator.Running() {
 		s.animator.StepFrame(now)
 	}
 	apple.WithoutAnimation(func() {
 		s.stepMotions(now, true)
 		s.stepTransitions(now, true)
+		s.stepBackSettle(now)
 		s.pullBackResizedScrolls()
 		s.applyAnimated()
 	})
@@ -303,7 +304,7 @@ func (s *surface) tick() {
 	}
 	apple.YieldFrame()
 	// A monitor closes a frame at every refresh.
-	if !s.pipFramePending && !s.animatorWantsFrames() && len(s.motions) == 0 && len(s.transitions) == 0 && len(s.ghosts) == 0 && !s.frameWanted.Load() && s.perf == nil && !s.geometryAnimating() {
+	if !s.pipFramePending && !s.animatorWantsFrames() && len(s.motions) == 0 && len(s.transitions) == 0 && len(s.ghosts) == 0 && !s.back.settling && !s.frameWanted.Load() && s.perf == nil && !s.geometryAnimating() {
 		s.stopTicking()
 		s.syncDeadline()
 		// The app asked for a frame as the clock stopped, seeing it still
