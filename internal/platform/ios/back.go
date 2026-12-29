@@ -23,12 +23,12 @@ const (
 )
 
 var (
-	selEdgeBackAction    = sel("nsgoEdgeBack:")
-	selEdgeBackSetEdges  = sel("setEdges:")
-	selSetLayerOpacity   = sel("setOpacity:")
-	classEdgeBackDeleg   objc.Class
-	edgeBackDeleg        objc.ID
-	edgeBackSurfaces     = map[objc.ID]*surface{}
+	selEdgeBackAction   = sel("nsgoEdgeBack:")
+	selEdgeBackSetEdges = sel("setEdges:")
+	selSetLayerOpacity  = sel("setOpacity:")
+	classEdgeBackDeleg  objc.Class
+	edgeBackDeleg       objc.ID
+	edgeBackSurfaces    = map[objc.ID]*surface{}
 )
 
 type edgeBackState struct {
@@ -230,7 +230,7 @@ func (s *surface) settleViewStyleForBack(v *view) {
 	apple.ClearBoundAnimations(v.ensureLayer(), driver.AnimatedTransformMask|(1<<driver.PropOpacity))
 }
 
-func (s *surface) applyBackPreview(it driver.MountItem) {
+func (s *surface) applyBackPreview(it *driver.MountItem) {
 	if !s.back.active || s.back.moving != nil || it.ID == 0 || it.Uncovered == 0 {
 		return
 	}

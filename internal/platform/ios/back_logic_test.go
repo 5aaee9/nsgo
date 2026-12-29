@@ -4,8 +4,6 @@ import (
 	"math"
 	"testing"
 	"time"
-
-	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
 func TestEdgeBackProgress(t *testing.T) {
