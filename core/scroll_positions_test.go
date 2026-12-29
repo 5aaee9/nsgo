@@ -1060,3 +1060,253 @@ func TestListResizeKeepEndWithSplice(t *testing.T) {
 		t.Fatalf("splice+resize: scrollBy=%v offset=%v rowEnd=%v, want 400, 600, 400", scrollBy, st.offset, rowEndInViewport)
 	}
 }
+
+func checkListResizeStep(t *testing.T, h *host, viewport, by, offset Points) {
+	t.Helper()
+	batch := h.commit()
+	list := h.find("list")
+	var scrollBy Points
+	for _, item := range batch.Items {
+		if item.ID != list.id {
+			continue
+		}
+		switch item.Kind {
+		case driver.ItemScrollTo:
+			t.Fatalf("resize issued ScrollTo: %+v", item)
+		case driver.ItemScrollBy:
+			scrollBy += item.Point.Y
+		}
+	}
+	st := &list.list.st
+	if st.viewport != viewport || scrollBy != by || st.offset != offset || len(h.errs) != 0 {
+		t.Fatalf("viewport=%v scrollBy=%v offset=%v, want %v, %v, %v; errors: %v",
+			st.viewport, scrollBy, st.offset, viewport, by, offset, h.errs)
+	}
+}
+
+func TestListResizePolicyWithin(t *testing.T) {
+	var ancestor Ref
+	var banner, composer *Signal[Points]
+	policy := ListResizePolicy{Anchor: ListResizeKeepEnd, Within: &ancestor}
+	h := newHost(t, Size{Width: 400, Height: 680}, func(cx *Scope) Node {
+		banner = NewSignal(cx, Points(30))
+		composer = NewSignal(cx, Points(50))
+		return View{Ref: &ancestor, Style: Style{FlexGrow: 1}, Children: []Node{
+			View{StyleFunc: func() Style { return Style{Height: Pt(banner.Get())} }},
+			View{Style: Style{FlexGrow: 1}, Children: []Node{
+				List{
+					TestID:       "list",
+					Style:        Style{FlexGrow: 1},
+					ResizeAnchor: ListResizeKeepEnd,
+					ResizePolicy: func() ListResizePolicy { return policy },
+					Count:        func() int { return 100 },
+					Row:          func(*Scope, ListRow) Node { return View{Style: Style{Height: Pt(50)}} },
+				},
+			}},
+			View{StyleFunc: func() Style { return Style{Height: Pt(composer.Get())} }},
+		}}
+	})
+	checkListResizeStep(t, h, 600, 0, 0)
+	h.paced()
+	// Growing the viewport at the start clips the entire shift. Reversing
+	// the resize consumes that debt before moving any content.
+	composer.Set(20)
+	checkListResizeStep(t, h, 630, 0, 0)
+	composer.Set(50)
+	checkListResizeStep(t, h, 600, 0, 0)
+	list := h.find("list")
+	h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: list.id, Point: Point{Y: 500}})
+	h.commit()
+	h.paced()
+
+	h.tree.Resize(Size{Width: 400, Height: 580}, Geometry{})
+	checkListResizeStep(t, h, 500, 0, 500)
+	banner.Set(70)
+	checkListResizeStep(t, h, 460, 0, 500)
+	// The ancestor and composer grow together, leaving the viewport unchanged.
+	h.tree.Resize(Size{Width: 400, Height: 680}, Geometry{})
+	composer.Set(150)
+	checkListResizeStep(t, h, 460, 100, 600)
+	checkListResizeStep(t, h, 460, 0, 600)
+	composer.Set(50)
+	checkListResizeStep(t, h, 560, -100, 500)
+
+	// Row 19 needs only 140 of the 200 points taken by the composer.
+	policy.Target = &ListResizeTarget{Index: 19}
+	composer.Set(250)
+	checkListResizeStep(t, h, 360, 140, 640)
+	policy.Target = nil
+	composer.Set(50)
+	checkListResizeStep(t, h, 560, -140, 500)
+
+	policy.Anchor = ListResizeAuto
+	composer.Set(130)
+	checkListResizeStep(t, h, 480, 0, 500)
+	policy.Anchor = ListResizeKeepEnd
+	composer.Set(150)
+	checkListResizeStep(t, h, 460, 20, 520)
+	composer.Set(130)
+	checkListResizeStep(t, h, 480, -20, 500)
+}
+
+func TestListResizePolicyTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		index          int
+		margin, offset Points
+		shift          Points
+		follow         bool
+	}{
+		{"visible", 16, 16, 500, 0, false},
+		{"just fits", 17, 16, 500, 0, false},
+		{"occluded", 19, 16, 500, 116, false},
+		{"margin fits row", 19, 500, 500, 450, false},
+		{"margin exceeds resize", 21, 16, 500, 216, false},
+		{"last row", 29, 16, 900, 200, false},
+		{"invalid row", 30, 16, 500, 0, false},
+		{"following overrides visible target", 20, 16, 900, 200, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var height *Signal[Points]
+			h := newHost(t, Size{Width: 400, Height: 600}, func(cx *Scope) Node {
+				height = NewSignal(cx, Points(600))
+				list := List{
+					TestID:    "list",
+					StyleFunc: func() Style { return Style{Height: Pt(height.Get())} },
+					ResizePolicy: func() ListResizePolicy {
+						return ListResizePolicy{Anchor: ListResizeKeepEnd, Target: &ListResizeTarget{Index: tc.index, Margin: tc.margin}}
+					},
+					Count: func() int { return 30 },
+					Row:   func(*Scope, ListRow) Node { return View{Style: Style{Height: Pt(50)}} },
+				}
+				if tc.follow {
+					list.MaintainVisibleContentPosition = &VisibleContentPosition{AutoscrollToBottomThreshold: 40}
+					list.FollowEnd = func() bool { return true }
+					list.AnimateFollowEnd = true
+				}
+				return list
+			})
+			h.commit()
+			h.paced()
+			list := h.find("list")
+			h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: list.id, Point: Point{Y: tc.offset}})
+			h.commit()
+			h.paced()
+			height.Set(400)
+			checkListResizeStep(t, h, 400, tc.shift, tc.offset+tc.shift)
+			if debt := list.list.st.resizeDebt; debt != 0 {
+				t.Fatalf("target accrued KeepEnd debt %v", debt)
+			}
+			height.Set(600)
+			checkListResizeStep(t, h, 600, -tc.shift, tc.offset)
+		})
+	}
+}
+
+func TestListResizePolicyTallTarget(t *testing.T) {
+	now := time.Unix(1000, 0)
+	for _, tc := range []struct {
+		name          string
+		offset, shift Points
+	}{
+		{"reaches top", 400, 100},
+		{"within pin slack", 500 - pinSlack, 0},
+		{"above top", 550, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln := &listNode{view: &node{}, st: *testList(4, 500, 600)}
+			ln.spec.ResizePolicy = func() ListResizePolicy {
+				return ListResizePolicy{Anchor: ListResizeKeepEnd, Target: &ListResizeTarget{Index: 1}}
+			}
+			ln.st.dynamicResize = &listResizeState{below: nan}
+			ln.st.offset = tc.offset
+			ln.resizeViewport(600, 0, now)
+			if by := ln.resizeViewport(400, 0, now); by != tc.shift {
+				t.Fatalf("first shrink scrolled by %v, want %v", by, tc.shift)
+			}
+			if by := ln.resizeViewport(300, 0, now); by != 0 || ln.st.offset != tc.offset+tc.shift {
+				t.Fatalf("second shrink scrolled by %v, offset %v; want 0, %v", by, ln.st.offset, tc.offset+tc.shift)
+			}
+		})
+	}
+}
+
+func TestListResizePolicyTargetWithSplice(t *testing.T) {
+	var height *Signal[Points]
+	var prepended *Signal[int]
+	var ancestor Ref
+	h := newHost(t, Size{Width: 400, Height: 600}, func(cx *Scope) Node {
+		height = NewSignal(cx, Points(600))
+		prepended = NewSignal(cx, 0)
+		return View{Ref: &ancestor, Style: Style{FlexGrow: 1}, Children: []Node{
+			List{
+				TestID:    "list",
+				StyleFunc: func() Style { return Style{Height: Pt(height.Get())} },
+				ResizePolicy: func() ListResizePolicy {
+					target := ListResizeTarget{Index: 19 + prepended.Get(), Margin: 16}
+					return ListResizePolicy{Anchor: ListResizeKeepEnd, Within: &ancestor, Target: &target}
+				},
+				Count: func() int { return 30 + prepended.Get() },
+				Key:   func(i int) any { return i - prepended.Get() },
+				Row:   func(*Scope, ListRow) Node { return View{Style: Style{Height: Pt(50)}} },
+			},
+		}}
+	})
+	h.commit()
+	h.paced()
+	list := h.find("list")
+	h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: list.id, Point: Point{Y: 500}})
+	h.commit()
+	h.paced()
+
+	// The prepends add 200 then 100 points. Only the 116 points that
+	// uncovered the same row are temporary, even as its index changes.
+	prepended.Set(4)
+	height.Set(400)
+	checkListResizeStep(t, h, 400, 200+116, 816)
+	prepended.Set(6)
+	height.Set(600)
+	checkListResizeStep(t, h, 600, 100-116, 800)
+}
+
+func TestListResizePolicyTargetResets(t *testing.T) {
+	now := time.Unix(1000, 0)
+	for _, reset := range []string{"drag", "jump", "hidden", "replaced", "pin", "auto"} {
+		t.Run(reset, func(t *testing.T) {
+			policy := ListResizePolicy{Anchor: ListResizeKeepEnd, Target: &ListResizeTarget{Index: 19, Margin: 16}}
+			ln := &listNode{view: &node{}, st: *testList(30, 50, 600)}
+			ln.spec.ResizePolicy = func() ListResizePolicy { return policy }
+			st := &ln.st
+			st.dynamicResize = &listResizeState{below: nan}
+			st.offset = 500
+			ln.resizeViewport(600, 0, now)
+			if by := ln.resizeViewport(400, 0, now); by != 116 {
+				t.Fatalf("opening scrolled by %v, want 116", by)
+			}
+			switch reset {
+			case "drag":
+				st.scrollLifecycle(driver.EventScrollDragStart, now)
+				ln.resizeViewport(350, 0, now)
+				st.scrollLifecycle(driver.EventScrollDragEnd, now)
+				st.scrollLifecycle(driver.EventScrollEnd, now)
+			case "jump":
+				st.jump(616)
+			case "hidden":
+				ln.resizeViewport(0, 0, now)
+			case "replaced":
+				st.splice(0, 30, 30, nil)
+			case "pin":
+				st.pin = &listPin{index: 19}
+				ln.resizeViewport(350, 0, now)
+				st.pin = nil
+			case "auto":
+				policy.Anchor = ListResizeAuto
+				ln.resizeViewport(400, 0, now)
+				policy.Anchor = ListResizeKeepEnd
+			}
+			if by := ln.resizeViewport(600, 0, now); by != 0 || st.offset != 616 {
+				t.Fatalf("closing scrolled by %v, offset %v; want 0, 616", by, st.offset)
+			}
+		})
+	}
+}

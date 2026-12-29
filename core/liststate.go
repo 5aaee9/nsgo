@@ -100,6 +100,7 @@ type listState struct {
 	// the resize does not drift.
 	resizeKeepEnd bool
 	resizeDebt    Points
+	dynamicResize *listResizeState
 	// ownership tracks an active drag or settling release on an end-following
 	// list so anchorEndStep pauses while a gesture owns the scroll.
 	ownership    scrollOwnership
@@ -428,6 +429,7 @@ func (s *listState) setMirrored(mirrored bool) {
 	s.cancelFollowAnim()
 	s.mirrored, s.inverted = mirrored, !s.inverted
 	s.anchoredEnd, s.spliceRow, s.resizeDebt = nan, 0, 0
+	s.resetDynamicResize()
 }
 
 // chat reports whether the list is List.Inverted, whichever end that puts
@@ -474,6 +476,14 @@ func (s *listState) itemAt(i int) Points {
 
 func (s *listState) rowExtent(i int) Points { return s.rowSize(s.rowOf(i)) }
 
+func (s *listState) itemRange(index int) (start, size Points, ok bool) {
+	if index < 0 || index >= s.count {
+		return 0, 0, false
+	}
+	size = s.rowExtent(index)
+	return s.toContent(s.itemAt(index), size), size, true
+}
+
 // column is where column col starts across the list and its width, for
 // a list cross long.
 func (s *listState) column(cross Points, col int) (Points, Points) {
@@ -505,6 +515,9 @@ func (s *listState) setCount(count int) {
 	}
 	if s.nextColumns != 0 {
 		s.pinBeforeReflow()
+	}
+	if count == 0 {
+		s.resetDynamicResize()
 	}
 	if count < s.count {
 		s.hasPrefetched = false
@@ -555,7 +568,11 @@ func (s *listState) spliceKept(at, removed, inserted int, kept keptIndex) {
 	if removed != 0 || at != s.count {
 		s.hasPrefetched = false
 	}
-	replaced := s.endAligned && removed == s.count && kept.count == 0 && inserted > 0
+	newDataset := removed == s.count && kept.count == 0
+	if newDataset {
+		s.resetDynamicResize()
+	}
+	replaced := s.endAligned && newDataset && inserted > 0
 	s.pin = nil
 	s.spliceRow = 0
 	// The first visible item that kept its place among its neighbors, and
@@ -851,7 +868,7 @@ func (s *listState) measureBatch(items []measuredItem, extras [3]Points, hasExtr
 // events for itself to track active user gestures: own-viewport lists other
 // than chats that follow their end or anchor resizes to their end.
 func (s *listState) watchesScrollOwnership() bool {
-	return !s.parent && !s.chat() && (s.followEnd >= 0 || s.resizeKeepEnd)
+	return !s.parent && !s.chat() && (s.followEnd >= 0 || s.resizeKeepEnd || s.dynamicResize != nil)
 }
 
 func (s *listState) followsEnd(anchored Points, now time.Time) bool {
@@ -865,26 +882,44 @@ func (s *listState) followsEnd(anchored Points, now time.Time) bool {
 	return s.anchoredEnd+anchored-s.offset <= s.followEnd
 }
 
-// resizeViewport updates s.viewport to vp and, when resizeKeepEnd is active
-// and no higher-priority policy owns the scroll, shifts s.offset so the
-// content at the viewport's end edge stays in place. anchored is the scroll
-// delta already applied to s.offset in this pass and not yet folded into
-// s.anchoredEnd.
-func (s *listState) resizeViewport(vp, anchored Points, now time.Time) Points {
-	was := s.viewport
-	if vp == was {
-		return 0
-	}
-	keep := s.resizeKeepEnd && was > 0 && vp > 0 && !s.inverted && !s.parent &&
-		s.pin == nil && !s.followAnim && !s.userOwnsScroll(now) &&
-		!s.followsEnd(anchored, now)
-	s.viewport = vp
-	if !keep {
+func (s *listState) resetDynamicResize() {
+	if r := s.dynamicResize; r != nil {
+		*r = listResizeState{below: nan}
 		s.resizeDebt = 0
+	}
+}
+
+func (s *listState) clearResizeDebt() {
+	s.resizeDebt = 0
+	if r := s.dynamicResize; r != nil {
+		r.targetKey, r.shift = nil, 0
+	}
+}
+
+func (s *listState) resizeViewport(vp, anchored Points, now time.Time) Points {
+	if vp == s.viewport {
 		return 0
 	}
-	delta, at := was-vp, s.offset
-	want := delta
+	return s.resizeBy(vp, s.viewport-vp, anchored, nil, now)
+}
+
+// resizeBy receives the loss of space at the end edge. Measurements and
+// splices have already moved offset by anchored, but not yet anchoredEnd.
+func (s *listState) resizeBy(vp, delta, anchored Points, target *ListResizeTarget, now time.Time) Points {
+	was := s.viewport
+	s.viewport = vp
+	if !s.resizeKeepEnd || was <= 0 || vp <= 0 || s.inverted || s.parent ||
+		s.pin != nil || s.followAnim || s.userOwnsScroll(now) || s.followsEnd(anchored, now) {
+		s.clearResizeDebt()
+		return 0
+	}
+	if delta == 0 {
+		return 0
+	}
+	if target != nil {
+		return s.resizeToTarget(*target, delta)
+	}
+	at, want := s.offset, delta
 	if delta*s.resizeDebt < 0 {
 		want += s.resizeDebt
 	}
@@ -894,10 +929,48 @@ func (s *listState) resizeViewport(vp, anchored Points, now time.Time) Points {
 	return d
 }
 
+func (s *listState) resizeToTarget(target ListResizeTarget, delta Points) Points {
+	r := s.dynamicResize
+	at := s.offset
+	if delta < 0 {
+		if r.shift == 0 {
+			return 0
+		}
+		undo := min(-delta, r.shift)
+		// A margin can exceed the last bit of space the row lost.
+		if r.below <= r.shiftFrom {
+			undo = r.shift
+		}
+		s.offset = min(at, max(at-r.shift, s.clamped(at-undo)))
+	} else {
+		start, size, ok := s.itemRange(target.Index)
+		top := start - at
+		overlap := top + size - s.viewport
+		if !ok || overlap <= 0 {
+			return 0
+		}
+		if top <= pinSlack {
+			return 0
+		}
+		want := overlap + min(max(target.Margin, 0), max(s.viewport-size, 0))
+		want = min(want, top)
+		s.offset = max(at, s.clamped(at+want))
+		if r.shift == 0 {
+			r.shiftFrom = r.below - delta
+		}
+	}
+	d := s.offset - at
+	r.shift = max(r.shift+d, 0)
+	return d
+}
+
 // scrollLifecycle updates gesture ownership for a scroll lifecycle event.
 func (s *listState) scrollLifecycle(kind driver.EventKind, now time.Time) {
 	switch kind {
 	case driver.EventScrollDragStart:
+		if s.dynamicResize != nil {
+			s.clearResizeDebt()
+		}
 		s.ownership = ownershipDragging
 		s.pin = nil
 		s.cancelFollowAnim()
@@ -1113,7 +1186,7 @@ func (s *listState) endFollowAnim() {
 // follows it at once, and inverted lists anchor to it.
 func (s *listState) jump(offset Points) {
 	s.spliceRow = 0
-	s.resizeDebt = 0
+	s.clearResizeDebt()
 	s.cancelFollowAnim()
 	s.offset = offset
 	if s.inverted {
@@ -1206,7 +1279,7 @@ func (s *listState) movedTo(at Points, settled bool, now time.Time) {
 		// Not a platform's rounding: the user scrolled.
 		s.moved = true
 		s.spliceRow = 0
-		s.resizeDebt = 0
+		s.clearResizeDebt()
 	}
 	s.offset = at
 	if s.followAnim {

@@ -101,6 +101,9 @@ type List struct {
 	// adjusts its scroll offset when its viewport resizes. Inverted lists,
 	// horizontal right-to-left lists, and ListViewportParent lists ignore it.
 	ResizeAnchor ListResizeAnchor
+	// ResizePolicy overrides ResizeAnchor. The list reads it during layout,
+	// before applying the resize and following any scroll target.
+	ResizePolicy func() ListResizePolicy
 	// Gap separates rows, ColumnGap columns; the style's padding is the
 	// content's.
 	Gap       Points
@@ -238,6 +241,24 @@ const (
 	ListResizeKeepEnd
 )
 
+// ListResizePolicy selects the anchor for a change in the list's available space.
+type ListResizePolicy struct {
+	Anchor ListResizeAnchor
+	// Within measures changes in the gap from the list's end to this
+	// ancestor's end. With nil the list uses its viewport length.
+	Within *Ref
+	// Target limits ListResizeKeepEnd to uncovering one row. As space
+	// returns, the list undoes only the scroll made for that row.
+	Target *ListResizeTarget
+}
+
+// ListResizeTarget identifies a row to keep visible during a resize.
+type ListResizeTarget struct {
+	Index int
+	// Margin requests extra space after the row when it needs uncovering.
+	Margin Points
+}
+
 // ListPosition is where a list's viewport starts among its rows: the
 // row it starts in, from the side row 0 is on, and how far past that
 // row's start, as GPUI's ListOffset.
@@ -273,13 +294,7 @@ func (r *Ref) ListItemRange(index int) (start, size Points, ok bool) {
 	if r == nil || r.n == nil || r.n.deleted || r.n.list == nil {
 		return 0, 0, false
 	}
-	st := &r.n.list.st
-	if index < 0 || index >= st.count {
-		return 0, 0, false
-	}
-	size = st.rowExtent(index)
-	start = st.toContent(st.itemAt(index), size)
-	return start, size, true
+	return r.n.list.st.itemRange(index)
 }
 
 // ViewabilityConfig is when a row counts as viewable. Without a
@@ -537,6 +552,9 @@ func (t *Tree) mountList(cx *Scope, parent *node, l List) {
 		}
 		st.animateFollowEnd = l.AnimateFollowEnd && !st.inverted && st.followEnd >= 0
 		st.resizeKeepEnd = l.ResizeAnchor == ListResizeKeepEnd && !l.Inverted
+		if l.ResizePolicy != nil && !l.Inverted {
+			st.dynamicResize = &listResizeState{below: nan}
+		}
 	}
 
 	var v *node
@@ -1020,6 +1038,95 @@ func (t *Tree) outer(ln *listNode) (outerInput, bool) {
 	return in, true
 }
 
+// A nil ancestor uses -viewport as the end gap, so growth of either
+// measure means less space for the list. NaN means there is no baseline.
+type listResizeState struct {
+	within *node
+	below  Points
+	// A target can move to a different index in a keyed splice. Only the
+	// actual shift is reversible, down to the gap where the shift began.
+	targetKey any
+	shift     Points
+	shiftFrom Points
+}
+
+func (ln *listNode) resizeGap(vp Points, within *Ref) (*node, Points) {
+	if within == nil {
+		return nil, -vp
+	}
+	ancestor := within.n
+	if ancestor == nil || ancestor == ln.view || ancestor.deleted || ancestor.hidden {
+		return nil, nan
+	}
+	// The frames are from this layout pass, in each native parent's space.
+	end := vp
+	for child := ln.view; child != nil; child = child.nativeParent() {
+		if child == ancestor {
+			return ancestor, ln.main(ancestor.frame.Size) - end
+		}
+		end += ln.view.scroll.main(child.frame.Origin)
+	}
+	return nil, nan
+}
+
+func (ln *listNode) resizeViewport(vp, anchored Points, now time.Time) Points {
+	st := &ln.st
+	r := st.dynamicResize
+	if r == nil {
+		return st.resizeViewport(vp, anchored, now)
+	}
+	if vp <= 0 || ln.view.hidden || st.inverted {
+		st.resetDynamicResize()
+		st.viewport = vp
+		return 0
+	}
+	policy := ln.spec.ResizePolicy()
+	within, below := ln.resizeGap(vp, policy.Within)
+	delta := below - r.below
+	// Consume this geometry even in Auto and during gestures. Later layout
+	// passes in the commit see only changes since this pass.
+	if within != r.within || isNaN(delta) {
+		st.clearResizeDebt()
+		delta = 0
+	}
+	r.within, r.below = within, below
+	st.resizeKeepEnd = policy.Anchor == ListResizeKeepEnd
+	target := policy.Target
+	switch {
+	case target == nil:
+		r.targetKey = nil
+		if delta < 0 && r.shift > 0 && st.resizeKeepEnd {
+			// The target disappeared as space returned. Undo only its shift;
+			// the undo path doesn't need a row index.
+			target = &ListResizeTarget{Index: -1}
+		} else {
+			r.shift = 0
+		}
+	case target.Index < 0 || target.Index >= st.count:
+		st.clearResizeDebt()
+		delta = 0
+	default:
+		st.resizeDebt = 0
+		if st.resizeKeepEnd && (delta != 0 || r.shift != 0) {
+			key := ln.resizeTargetKey(target.Index)
+			if key != r.targetKey {
+				r.targetKey, r.shift = key, 0
+			}
+		}
+	}
+	return st.resizeBy(vp, delta, anchored, target, now)
+}
+
+func (ln *listNode) resizeTargetKey(index int) any {
+	if ln.spec.Key == nil {
+		return index
+	}
+	if index < len(ln.keys) {
+		return ln.keys[index]
+	}
+	return ln.readKeyUntracked(ln.spec.Key, index)
+}
+
 // updateList measures the cells laid out, keeps the visible content in
 // place, follows scroll targets, moves the window of rows to the
 // viewport and places the cells. It reports whether anything needs
@@ -1131,7 +1238,7 @@ func (t *Tree) updateList(v *node) bool {
 		if st.viewport > 0 && vp != st.viewport {
 			st.resized, st.resizedCommit = true, t.commits
 		}
-		anchor += st.resizeViewport(vp, anchor, now)
+		anchor += ln.resizeViewport(vp, anchor, now)
 	}
 	cross := ln.cross(v.frame.Size) - ln.cross(Size{Width: b.Left + b.Right, Height: b.Top + b.Bottom})
 	if ln.recolumned || st.hasCross && cross != st.crossSize {
@@ -1182,7 +1289,7 @@ func (t *Tree) updateList(v *node) bool {
 		st.pin = nil
 		st.cancelFollowAnim()
 		st.spliceRow = 0
-		st.resizeDebt = 0
+		st.clearResizeDebt()
 		// Where the app scrolled the list may be near its start.
 		st.moved = true
 		if cmd.pin != nil {
@@ -1912,6 +2019,7 @@ func (t *Tree) updateLists() bool {
 			continue
 		}
 		if t.detached(l) || t.inDiscardedScreen(l) {
+			l.list.st.resetDynamicResize()
 			l.list.cmds = slices.DeleteFunc(l.list.cmds, func(c listCommand) bool { return c.transient })
 			continue
 		}
