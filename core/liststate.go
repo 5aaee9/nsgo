@@ -37,12 +37,13 @@ type listState struct {
 	count     int
 	estimated Points
 	columns   int
-	// A splice reads the old lines to anchor the viewport before rebuilding
-	// them from nextSpans. Uniform grids need none of these tables.
-	spanned          bool
-	spans, nextSpans []int32
-	lines            []int32 // first item of each line, then count
-	lineOf, colOf    []int32
+	// A splice reads the old grid to anchor the viewport before rebuilding
+	// it with the new columns and spans. Uniform grids need no span tables.
+	nextColumns          int
+	spanned, nextSpanned bool
+	spans, nextSpans     []int32
+	lines                []int32 // first item of each line, then count
+	lineOf, colOf        []int32
 	// sizes are the items' measured main-axis sizes; NaN until measured.
 	sizes []Points
 	// freshBuf is a scratch buffer reused by spliceKept to avoid allocating a
@@ -279,21 +280,42 @@ func (s *listState) pack() {
 	s.lines = append(s.lines, int32(s.count))
 }
 
-// respan keeps the first visible item in place when only the spans changed.
+// respan handles a grid change that a keyed splice has not already applied.
 func (s *listState) respan() {
-	if slices.Equal(s.spans, s.nextSpans) {
+	if s.nextColumns == 0 && (!s.spanned || slices.Equal(s.spans, s.nextSpans)) {
 		return
 	}
-	if s.viewport > 0 && s.pin == nil {
-		if i, off, ok := s.position(); ok {
-			s.pin = &listPin{index: i, viewOffset: -off, at: s.offset}
-		}
-	}
+	s.pinBeforeReflow()
 	s.spliceRow, s.hasPrefetched = 0, false
 	s.rebuild()
 }
 
+func (s *listState) pinBeforeReflow() {
+	if s.viewport > 0 && s.pin == nil && !s.followAnim && !s.followsEnd(s.spliceAnchor, time.Time{}) {
+		if i, off, ok := s.position(); ok {
+			s.pin = &listPin{index: i, viewOffset: -off, at: s.offset}
+		}
+	}
+}
+
 func (s *listState) rebuild() {
+	columns := s.columns
+	if s.nextColumns != 0 {
+		columns, s.spanned = s.nextColumns, s.nextSpanned
+		s.nextColumns = 0
+	}
+	s.setColumns(columns)
+}
+
+func (s *listState) setColumns(columns int) {
+	columns = max(columns, 1)
+	if columns != s.columns {
+		s.columns = columns
+		s.spliceRow, s.hasPrefetched = 0, false
+		for i := range s.sizes {
+			s.sizes[i] = nan
+		}
+	}
 	if s.spanned {
 		s.pack()
 	}
@@ -481,6 +503,9 @@ func (s *listState) setCount(count int) {
 	if count == s.count {
 		return
 	}
+	if s.nextColumns != 0 {
+		s.pinBeforeReflow()
+	}
 	if count < s.count {
 		s.hasPrefetched = false
 	}
@@ -492,19 +517,6 @@ func (s *listState) setCount(count int) {
 	}
 	s.count = count
 	s.rebuild()
-}
-
-func (s *listState) setColumns(n int) {
-	n = max(n, 1)
-	if n != s.columns {
-		s.columns = n
-		s.spliceRow = 0
-		s.hasPrefetched = false
-		for i := range s.sizes {
-			s.sizes[i] = nan
-		}
-		s.rebuild()
-	}
 }
 
 func (s *listState) setSticky(indices []int) {
@@ -843,8 +855,14 @@ func (s *listState) watchesScrollOwnership() bool {
 }
 
 func (s *listState) followsEnd(anchored Points, now time.Time) bool {
-	return s.followEnd >= 0 && !s.followPaused && !isNaN(s.anchoredEnd) &&
-		!s.userOwnsScroll(now) && s.anchoredEnd+anchored-s.offset <= s.followEnd
+	if s.followEnd < 0 || s.followPaused || isNaN(s.anchoredEnd) || s.userOwnsScroll(now) {
+		return false
+	}
+	if s.inverted {
+		// A right-to-left list's last item is at the left, its minimum offset.
+		return !s.chat() && s.offset-anchored-s.endOffset() <= s.followEnd
+	}
+	return s.anchoredEnd+anchored-s.offset <= s.followEnd
 }
 
 // resizeViewport updates s.viewport to vp and, when resizeKeepEnd is active
@@ -858,17 +876,21 @@ func (s *listState) resizeViewport(vp, anchored Points, now time.Time) Points {
 		return 0
 	}
 	keep := s.resizeKeepEnd && was > 0 && vp > 0 && !s.inverted && !s.parent &&
-		s.pin == nil && !s.followAnim && s.ownership != ownershipDragging &&
+		s.pin == nil && !s.followAnim && !s.userOwnsScroll(now) &&
 		!s.followsEnd(anchored, now)
 	s.viewport = vp
 	if !keep {
 		s.resizeDebt = 0
 		return 0
 	}
-	want, at := was-vp+s.resizeDebt, s.offset
+	delta, at := was-vp, s.offset
+	want := delta
+	if delta*s.resizeDebt < 0 {
+		want += s.resizeDebt
+	}
 	s.offset = s.clamped(at + want)
 	d := s.offset - at
-	s.resizeDebt = want - d
+	s.resizeDebt += delta - d
 	return d
 }
 
@@ -1064,10 +1086,8 @@ func (s *listState) anchorEndStep(commit int, beforeAnchor Points, allowAnimate 
 			return 0, 0, false, false
 		}
 		d = end - s.offset
-	} else if last := s.endOffset(); !s.chat() && s.followEnd >= 0 && !s.followPaused && s.pin == nil && end != s.anchoredEnd &&
-		!s.userOwnsScroll(now) && s.offset-beforeAnchor-last <= s.followEnd {
-		// Right to left the last item is at the left, which stays where it is as rows arrive there.
-		d = last - s.offset
+	} else if s.pin == nil && end != s.anchoredEnd && s.followsEnd(beforeAnchor, now) {
+		d = s.endOffset() - s.offset
 	} else {
 		d = end - s.anchoredEnd
 	}

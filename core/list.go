@@ -50,10 +50,13 @@ type List struct {
 	// NumColumns lays that many rows side by side across the list, each
 	// line of rows as long as its longest.
 	NumColumns int
+	// NumColumnsFunc sets the column count reactively, with a minimum of one.
+	// Reflow keeps the first visible item in place or follows the end.
+	NumColumnsFunc func() int
 	// ColumnSpan returns how many columns row i takes, clamped to 1..NumColumns.
 	// A row that does not fit starts the next line. Return NumColumns for a
-	// full-width section header. The list reads every span when the rows change,
-	// so read them through the same source as Count. Ignored with one column.
+	// full-width section header. The list reads every span when the rows or
+	// columns change. Ignored with one column.
 	ColumnSpan func(index int) int
 	// Horizontal lays rows along the x axis: from the right in a
 	// right-to-left layout, where the list opens at its right end. Offsets
@@ -347,7 +350,7 @@ type listNode struct {
 	extras [3]*node
 	st     listState
 	count  *Signal[int]
-	// The guard follows Count, Key and ColumnSpan. What runs in a cell waits for it.
+	// The guard follows Count, Key, NumColumnsFunc and ColumnSpan. What runs in a cell waits for it.
 	guard    *computation
 	keys     []any
 	prevKeys []any
@@ -395,6 +398,7 @@ type listNode struct {
 	waiting        []int
 	measured       []measuredItem
 	crossExtent    Points
+	recolumned     bool
 	paced, pacedIn int
 	reusedInPass   int
 	newCellNodes   uint64
@@ -514,8 +518,6 @@ func (t *Tree) mountList(cx *Scope, parent *node, l List) {
 	}
 	st := &ln.st
 	st.estimated, st.horizontal, st.gap, st.crossGap = ln.spec.EstimatedSize, l.Horizontal, l.Gap, l.ColumnGap
-	st.columns = max(l.NumColumns, 1)
-	st.spanned = l.ColumnSpan != nil && st.columns > 1
 	st.stickyOffset = l.StickyHeaderOffset
 	if l.StickyHeaderOffsetValue != nil {
 		st.stickyNode = l.StickyHeaderOffsetValue.AnimatedNodeID()
@@ -627,10 +629,22 @@ func (t *Tree) mountList(cx *Scope, parent *node, l List) {
 	ln.guard = newComputation(cx.current(), renderEffect, nil)
 	ln.guard.effect = func() {
 		n := max(l.Count(), 0)
-		if st.spanned {
-			st.nextSpans = st.nextSpans[:0]
+		columns := l.NumColumns
+		if l.NumColumnsFunc != nil {
+			columns = l.NumColumnsFunc()
+		}
+		columns = max(columns, 1)
+		spanned := l.ColumnSpan != nil && columns > 1
+		if columns != st.columns {
+			st.nextColumns, st.nextSpanned = columns, spanned
+			if st.count != 0 {
+				ln.recolumned = true
+			}
+		}
+		st.nextSpans = st.nextSpans[:0]
+		if spanned {
 			for i := range n {
-				span := min(max(l.ColumnSpan(i), 1), st.columns)
+				span := min(max(l.ColumnSpan(i), 1), columns)
 				st.nextSpans = append(st.nextSpans, int32(span))
 			}
 		}
@@ -641,9 +655,7 @@ func (t *Tree) mountList(cx *Scope, parent *node, l List) {
 			st.setCount(n)
 			ln.freeFrom(n)
 		}
-		if st.spanned {
-			st.respan()
-		}
+		st.respan()
 		ln.count.Set(n)
 		t.relayout(v)
 	}
@@ -1039,7 +1051,9 @@ func (t *Tree) updateList(v *node) bool {
 			st.inset = [2]Points{in.Top, in.Bottom}
 		}
 	}
-	changed := false
+	// Bound cells still have their old widths until placeCell runs below.
+	// Measure them on the next pass, even if their placement stays the same.
+	changed := ln.recolumned
 	ps, b := validEdges(v.style.Padding, false), v.style.borders()
 	if ln.spec.Horizontal {
 		st.padStart, st.padEnd, st.crossStart, st.crossEnd = ps.Left, ps.Right, ps.Top, ps.Bottom
@@ -1065,7 +1079,7 @@ func (t *Tree) updateList(v *node) bool {
 	// anchorEnd reconciles the new content length.
 	ln.measured = ln.measured[:0]
 	for i, c := range ln.byIndex {
-		if c.node.layoutDirty || c.node.frame.Size == (Size{}) {
+		if ln.recolumned || c.node.layoutDirty || c.node.frame.Size == (Size{}) {
 			continue
 		}
 		if size := ln.main(c.node.frame.Size); size != st.sizes[i] {
@@ -1081,7 +1095,7 @@ func (t *Tree) updateList(v *node) bool {
 		}
 	}
 	anchor := st.measureBatch(ln.measured, extras, hasExtra)
-	if ln.spec.FitCross && st.columns <= 1 {
+	if ln.spec.FitCross && st.columns == 1 && !ln.recolumned {
 		maxCross := ln.crossExtent
 		measureCross := func(n *node) {
 			if n == nil || n.layoutDirty {
@@ -1120,10 +1134,11 @@ func (t *Tree) updateList(v *node) bool {
 		anchor += st.resizeViewport(vp, anchor, now)
 	}
 	cross := ln.cross(v.frame.Size) - ln.cross(Size{Width: b.Left + b.Right, Height: b.Top + b.Bottom})
-	if st.hasCross && cross != st.crossSize {
+	if ln.recolumned || st.hasCross && cross != st.crossSize {
 		st.resized = true
 		st.resizedCommit = t.commits
 	}
+	ln.recolumned = false
 	st.crossSize, st.hasCross = cross, true
 	beforeAnchor := anchor
 	reduceMotion := t.root.Env().reduce.GetUntracked()
@@ -1476,7 +1491,10 @@ func (t *Tree) updateList(v *node) bool {
 	}
 
 	total := contentLen - st.padStart - st.padEnd
-	wantCross := ln.crossExtent
+	var wantCross Points
+	if st.columns == 1 {
+		wantCross = ln.crossExtent
+	}
 	if ln.spacerLen() != total || ln.spacerCross() != wantCross {
 		t.setSpacer(ln, total, wantCross)
 		t.relayout(ln.spacer)
@@ -1819,16 +1837,14 @@ func (ln *listNode) spacerCross() Points {
 func (t *Tree) setSpacer(ln *listNode, total, cross Points) {
 	total, cross = max(total, 0), max(cross, 0)
 	b := ln.spacer.ownBase()
+	var extent Length
+	if cross > 0 {
+		extent = Pt(cross)
+	}
 	if ln.spec.Horizontal {
-		b.Width = Pt(total)
-		if cross > 0 {
-			b.Height = Pt(cross)
-		}
+		b.Width, b.Height = Pt(total), extent
 	} else {
-		b.Height = Pt(total)
-		if cross > 0 {
-			b.Width = Pt(cross)
-		}
+		b.Height, b.Width = Pt(total), extent
 	}
 	t.restyle(ln.spacer)
 }

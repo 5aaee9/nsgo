@@ -736,6 +736,35 @@ func TestListStateResizeDebt(t *testing.T) {
 	}
 }
 
+func TestListStateResizeDebtAfterContentGrowth(t *testing.T) {
+	l := testList(6, 50, 500)
+	l.resizeKeepEnd = true
+	if d := l.resizeViewport(250, 0, time.Time{}); d != 50 || l.resizeDebt != 200 {
+		t.Fatalf("initial shrink: d=%v debt=%v, want 50, 200", d, l.resizeDebt)
+	}
+	l.setCount(20)
+	if d := l.resizeViewport(230, 0, time.Time{}); d != 20 || l.offset != 70 || l.resizeDebt != 200 {
+		t.Fatalf("further shrink: d=%v offset=%v debt=%v, want 20, 70, 200", d, l.offset, l.resizeDebt)
+	}
+	if d := l.resizeViewport(500, 0, time.Time{}); d != -70 || l.offset != 0 || l.resizeDebt != 0 {
+		t.Fatalf("restore: d=%v offset=%v debt=%v, want -70, 0, 0", d, l.offset, l.resizeDebt)
+	}
+}
+
+func TestListStateResizeYieldsToMomentum(t *testing.T) {
+	l := testList(100, 50, 600)
+	l.resizeKeepEnd = true
+	l.offset = 500
+	now := time.Unix(1000, 0)
+	l.ownership, l.settleSince = ownershipSettling, now
+	if d := l.resizeViewport(400, 0, now.Add(settleQuiet/2)); d != 0 || l.offset != 500 {
+		t.Fatalf("during momentum: d=%v offset=%v, want 0, 500", d, l.offset)
+	}
+	if d := l.resizeViewport(350, 0, now.Add(settleQuiet)); d != 50 || l.offset != 550 {
+		t.Fatalf("after settling: d=%v offset=%v, want 50, 550", d, l.offset)
+	}
+}
+
 func TestListStateResizeShortContent(t *testing.T) {
 	l := testList(10, 50, 600)
 	l.endAligned = true
