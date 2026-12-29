@@ -418,6 +418,8 @@ type Tree struct {
 	// inertUsed is set once a view has been inert, as apps without one skip
 	// the walk; inertMoved asks the next commit for it (updateInert).
 	inertUsed, inertMoved bool
+	// inertFingers are the fingers down that no view hears (activeTouches).
+	inertFingers map[int]struct{}
 	// replacing holds, by element and component type, the fields an
 	// XFunc beside them replaces (twins.go).
 	replacing map[reflect.Type][]twin
@@ -3507,30 +3509,80 @@ func inertDrops(ev driver.Event) bool {
 	return false
 }
 
-// inertTouch reports whether a finger of ev goes down on an inert view, which
-// the platform or the last commit's layout still finds there.
-func (t *Tree) inertTouch(ev driver.Event) bool {
-	if !t.inertUsed || ev.Phase != GestureBegan {
-		return false
+// activeTouches returns ev without the fingers that went down on an inert
+// view, which the platform or the last commit's layout still finds there.
+// They stay out until they lift, or a later report about several fingers
+// could be about one no view hears. It reports false when ev is about no
+// other finger.
+func (t *Tree) activeTouches(ev driver.Event) (driver.Event, bool) {
+	if !t.inertUsed {
+		return ev, true
 	}
-	for _, p := range ev.Touches {
-		if !p.Changed {
-			continue
-		}
-		n := t.node(ev.ID)
-		if g := ev.TouchGeometry; g != nil {
-			if id, ok := g.Targets[p.ID]; ok {
-				n = t.node(id)
+	if ev.Phase == GestureBegan {
+		for _, p := range ev.Touches {
+			if !p.Changed {
+				continue
+			}
+			delete(t.inertFingers, p.ID)
+			n := t.node(ev.ID)
+			if g := ev.TouchGeometry; g != nil {
+				if id, ok := g.Targets[p.ID]; ok {
+					n = t.node(id)
+				}
+			}
+			if n == nil {
+				n = t.hitLeafAt(p.PagePosition)
+			}
+			if t.inertInTree(n) {
+				if t.inertFingers == nil {
+					t.inertFingers = map[int]struct{}{}
+				}
+				t.inertFingers[p.ID] = struct{}{}
 			}
 		}
-		if n == nil {
-			n = t.hitLeafAt(p.PagePosition)
+	}
+	if len(t.inertFingers) == 0 {
+		return ev, true
+	}
+	all := ev.Touches
+	active := func(i int) bool {
+		_, inert := t.inertFingers[all[i].ID]
+		return !inert
+	}
+	ev.Touches = keepIndexes(all, active)
+	if len(ev.Touches) == len(all) {
+		return ev, true
+	}
+	if ev.TouchGeometry != nil {
+		// Positions follow the order of Touches.
+		g := *ev.TouchGeometry
+		g.Positions = make(map[NodeID][]Point, len(g.Positions))
+		for id, points := range ev.TouchGeometry.Positions {
+			if len(points) == len(all) {
+				g.Positions[id] = keepIndexes(points, active)
+			}
 		}
-		if t.inertInTree(n) {
-			return true
+		ev.TouchGeometry = &g
+	}
+	if ev.Phase == GestureEnded || ev.Phase == GestureCancelled {
+		for _, p := range all {
+			if p.Changed {
+				delete(t.inertFingers, p.ID)
+			}
 		}
 	}
-	return false
+	return ev, slices.ContainsFunc(ev.Touches, func(p Touch) bool { return p.Changed })
+}
+
+// keepIndexes returns a copy of s with the elements whose index keep accepts.
+func keepIndexes[T any](s []T, keep func(int) bool) []T {
+	out := make([]T, 0, len(s))
+	for i, v := range s {
+		if keep(i) {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // restyleGroup restyles the nodes inside group n that follow its states.
@@ -4416,7 +4468,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		t.pointerLockEvent(ev)
 		return
 	case driver.EventTouch:
-		if !t.inertTouch(ev) {
+		if ev, ok := t.activeTouches(ev); ok {
 			t.touched(ev)
 		}
 		return

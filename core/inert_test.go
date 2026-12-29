@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -362,6 +363,89 @@ func TestInertEndsTouches(t *testing.T) {
 	h.tree.Dispatch(finger(GestureEnded, Point{X: 20, Y: 60}, 48))
 	if want := []string{"terminate", "cancel"}; !slices.Equal(log, want) {
 		t.Fatalf("log = %q, want %q", log, want)
+	}
+}
+
+// A finger on an inert view takes no touches from the one that goes down with it on another view.
+func TestInertFingerLeavesOtherFingers(t *testing.T) {
+	for _, native := range []bool{false, true} {
+		t.Run(fmt.Sprintf("native=%v", native), func(t *testing.T) {
+			var inert *Signal[bool]
+			var log []string
+			note := func(kind string) func(ResponderEvent) {
+				return func(e ResponderEvent) { log = append(log, fmt.Sprintf("%s %v", kind, e.Position)) }
+			}
+			at := func(left Points) Style {
+				return Style{Position: Absolute, Left: Pt(left), Top: Pt(0), Width: Pt(100), Height: Pt(100)}
+			}
+			h := newHost(t, Size{Width: 200, Height: 100}, func(cx *Scope) Node {
+				inert = NewSignal(cx, false)
+				return View{Children: []Node{
+					View{TestID: "sheet", Style: at(0), InertFunc: inert.Get,
+						OnTouch: func(e TouchEvent) { log = append(log, fmt.Sprintf("sheet %d", e.Phase)) }},
+					View{TestID: "pad", Style: at(100),
+						OnTouch: func(e TouchEvent) {
+							log = append(log, fmt.Sprintf("touch %d", e.Phase))
+							if len(e.Touches) != 1 || e.Touches[0].ID != 2 {
+								t.Errorf("phase %d lists %+v, want finger 2 alone", e.Phase, e.Touches)
+							}
+						},
+						Responder: &Responder{Claims: []TouchClaim{{}}, OnGrant: note("grant"), OnMove: note("move"), OnRelease: note("release")}},
+				}}
+			})
+			h.commit()
+			sheet, pad := h.find("sheet").id, h.find("pad").id
+			send := func(phase GesturePhase, y Points, ids ...int) {
+				ev := driver.Event{Kind: driver.EventTouch, Phase: phase}
+				targets, points := map[int]NodeID{}, []Point{}
+				for _, id := range ids {
+					x, target := Points(50), sheet
+					if id == 2 {
+						x, target = 120, pad
+					}
+					ev.Touches = append(ev.Touches, Touch{ID: id, PagePosition: Point{X: x, Y: y}, Changed: true})
+					targets[id] = target
+					points = append(points, Point{X: x - 100, Y: y})
+				}
+				if native {
+					ev.TouchGeometry = &driver.TouchGeometry{Positions: map[NodeID][]Point{pad: points}}
+					if phase == GestureBegan {
+						ev.TouchGeometry.Targets = targets
+					}
+				}
+				h.tree.Dispatch(ev)
+			}
+			// The platform still finds the sheet until the commit.
+			inert.Set(true)
+			send(GestureBegan, 20, 1, 2)
+			h.commit()
+			send(GestureChanged, 30, 1, 2)
+			send(GestureEnded, 30, 1, 2)
+			want := []string{"touch 1", "grant {20 20}", "touch 2", "move {20 30}", "touch 3", "release {20 30}"}
+			if !slices.Equal(log, want) {
+				t.Fatalf("log = %q, want %q", log, want)
+			}
+			if h.tree.touches.responder != nil || len(h.tree.touches.paths) != 0 || len(h.tree.inertFingers) != 0 {
+				t.Fatal("touch state is left after every finger lifted")
+			}
+
+			inert.Set(false)
+			h.commit()
+			log = nil
+			inert.Set(true)
+			send(GestureBegan, 20, 1)
+			send(GestureEnded, 20, 1)
+			if len(log) != 0 {
+				t.Fatalf("a finger on an inert view alone was heard: %q", log)
+			}
+			inert.Set(false)
+			h.commit()
+			send(GestureBegan, 20, 1)
+			send(GestureEnded, 20, 1)
+			if want := []string{"sheet 1", "sheet 3"}; !slices.Equal(log, want) {
+				t.Fatalf("active again: log = %q, want %q", log, want)
+			}
+		})
 	}
 }
 
