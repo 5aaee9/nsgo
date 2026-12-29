@@ -84,6 +84,7 @@ type imageSlot struct {
 	// playing is set; ended once it played its loops.
 	frame           int
 	start           time.Time
+	elapsed         time.Duration // playback time retained while clipped, including completed loops
 	playing, ended  bool
 	run             uint64 // counts the times it started playing; only the last one's frame callback goes on, through a refit's new picture too
 	animation       *animationBitmaps
@@ -133,7 +134,7 @@ func (s *imageSlot) reset(src driver.ImageSource) {
 	s.pic.free()
 	s.pic = nil
 	s.src = src
-	s.frame, s.playing, s.ended = 0, false, false
+	s.frame, s.playing, s.ended, s.elapsed = 0, false, false, 0
 	s.fade = 0
 }
 
@@ -170,7 +171,7 @@ func (s *imageSlot) showPixels(src driver.ImageSource) {
 	}
 	s.pic = &picture{width: w, height: h, frames: []imagedecode.Frame{{Pix: pix}}, size: driver.Size{Width: driver.Points(w), Height: driver.Points(h)}}
 	s.src = src
-	s.frame, s.playing, s.ended = 0, false, false
+	s.frame, s.playing, s.ended, s.elapsed = 0, false, false, 0
 	s.bitmapFrame = -1
 	releaseAll(&s.canvasTint)
 	s.releaseShade()
@@ -459,13 +460,32 @@ func decodeImageFileRequest(ctx context.Context, lf imageload.LocalFile, request
 	return decodeRequestedImage(ctx, data, request)
 }
 
-// play plays s's picture in v from its first frame when it is animated
-// and v does not tint it, until it ends, v goes or s changes.
+// imageInSight uses the last damage pass's clip, not the dirty rectangles
+// of this paint. Popups draw separately. Before measurement, through filters
+// and under 3D transforms the recorded box cannot rule out visible pixels.
+func (w *window) imageInSight(v *view) bool {
+	if v.area == (rectF{}) || unknown(v.area) || v.filtered || w.inPopup(v) {
+		return true
+	}
+	if v.area.empty() {
+		return false
+	}
+	size := frameOf(v).Size
+	box := rectF{0, 0, float32(size.Width), float32(size.Height)}
+	return !mapBounds(v.world, box).intersect(v.seen).empty()
+}
+
+// play starts or resumes playback. Once clipped, drawPicture is the wakeup:
+// a change to the clip or placement damages the newly visible pixels.
 func (w *window) play(v *view, s *imageSlot) {
-	if s.pic == nil || !s.pic.animated() || s.playing || s.ended || visible(v.viewStyle().TintColor) {
+	if s.pic == nil || !s.pic.animated() || s.playing || s.ended || v.deleted || visible(v.viewStyle().TintColor) {
 		return
 	}
-	s.frame, s.start, s.playing = 0, time.Now(), true
+	if s == &v.placeholder && v.source.pic != nil || !w.imageInSight(v) {
+		return
+	}
+	s.start, s.playing = time.Now().Add(-s.elapsed), true
+	s.elapsed = 0
 	s.run++
 	run := s.run
 	w.onFrame(func(now time.Time) bool {
@@ -473,6 +493,7 @@ func (w *window) play(v *view, s *imageSlot) {
 			return false
 		}
 		if s == &v.placeholder && v.source.pic != nil {
+			s.frame = 0
 			s.stopPlaying() // the source covers it
 			return false
 		}
@@ -481,6 +502,11 @@ func (w *window) play(v *view, s *imageSlot) {
 			s.frame = 0
 			s.stopPlaying()
 			w.redrawView(v)
+			return false
+		}
+		if !w.imageInSight(v) {
+			s.elapsed = max(now.Sub(s.start), 0)
+			s.stopPlaying()
 			return false
 		}
 		frame, more := s.pic.frameAt(now.Sub(s.start))
@@ -698,6 +724,9 @@ func imageInterpolation(sampling driver.ImageSampling) uintptr {
 func (p *painter) drawPicture(v *view, s *imageSlot, tint driver.Color, r rectF) {
 	if s.pic == nil {
 		return
+	}
+	if !s.playing && s.pic.animated() && !visible(tint) {
+		p.w.play(v, s)
 	}
 	bmp := s.animationBitmap(p.g, p.dc, tint)
 	if bmp == nil {

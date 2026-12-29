@@ -89,6 +89,7 @@ type imageSlot struct {
 	frame   int
 	frameAt time.Time
 	played  int
+	parked  *view // owner while waiting for the image to come back into sight
 	// A source that loaded fades in over fade from fadeAt, over the
 	// placeholder.
 	fadeAt time.Time
@@ -153,6 +154,7 @@ func (s *imageSlot) setPicture(pic *picture) {
 
 // showPixels makes src's pixels the slot's picture, in place of the one it shows: no load, no blank, no fade. The surface is made again when it is drawn.
 func (s *imageSlot) showPixels(src driver.ImageSource) {
+	s.leavePark()
 	s.stopLoads()
 	var pic *picture
 	if p := src.Pixels; driver.Packed(p) {
@@ -171,6 +173,7 @@ func (s *imageSlot) showPixels(src driver.ImageSource) {
 
 // reset stops the slot's load and frees its picture, for src.
 func (s *imageSlot) reset(src driver.ImageSource) {
+	s.leavePark()
 	s.stopLoads()
 	s.setPicture(nil)
 	s.asked = 0
@@ -628,22 +631,163 @@ func (p *picture) free() {
 	}
 }
 
+// GTK can reuse a cached snapshot while scrolling. Watch layout after GTK
+// has allocated the widgets, even when no image is ticking or snapshotting.
+// A signal listener, unlike a tick callback, requests no frames of its own.
+type imagePark struct {
+	views  map[*view]time.Time
+	clock  uintptr
+	layout uint64
+	mapped uint64
+}
+
+// GTK thread only. The last picture leaving a park releases its signals.
+var (
+	imageParks     = make(map[*window]*imagePark)
+	cbRevealImages uintptr
+)
+
+func (p *imagePark) watch(w *window) {
+	clock := gtkWidgetGetFrameClock(w.surface)
+	if clock == p.clock {
+		return
+	}
+	p.disconnectClock()
+	if clock != 0 {
+		const gConnectAfter = 1 << 0
+		p.clock = gObjectRef(clock)
+		p.layout = gSignalConnectData(clock, cstr("layout"), cbRevealImages, w.handle, 0, gConnectAfter)
+	}
+}
+
+func (p *imagePark) disconnectClock() {
+	if p.clock != 0 {
+		gSignalHandlerDisconnect(p.clock, p.layout)
+		gObjectUnref(p.clock)
+		p.clock = 0
+	}
+}
+
+func revealImagesCallback(sender, data uintptr) {
+	w := windowOf(data)
+	p := imageParks[w]
+	if p == nil || w.closing.Load() {
+		return
+	}
+	if sender == w.surface {
+		p.watch(w) // a remapped surface may have a different frame clock
+	}
+	for v := range p.views {
+		w.revealImage(v)
+	}
+}
+
+func (w *window) imageInSight(v *view) bool {
+	return w.kind == driver.SurfaceTrayIcon || w.trayWalk || w.viewVisible(v.id) && w.inSight(v)
+}
+
+func (w *window) parkImage(v *view, now time.Time) {
+	p := imageParks[w]
+	if p == nil {
+		p = &imagePark{views: make(map[*view]time.Time)}
+		imageParks[w] = p
+		if w.surface != 0 {
+			if cbRevealImages == 0 {
+				cbRevealImages = newCallback(revealImagesCallback)
+			}
+			p.mapped = gSignalConnect(w.surface, "map", cbRevealImages, w.handle)
+			p.watch(w)
+		}
+	}
+	p.views[v] = now
+	for _, s := range []*imageSlot{&v.source, &v.placeholder} {
+		if s.animating() {
+			s.parked = v
+		}
+	}
+}
+
+func (s *imageSlot) leavePark() {
+	v := s.parked
+	if v == nil {
+		return
+	}
+	s.parked = nil
+	if v.source.parked != nil || v.placeholder.parked != nil {
+		return
+	}
+	p := imageParks[v.win]
+	delete(p.views, v)
+	if len(p.views) == 0 {
+		p.disconnectClock()
+		if p.mapped != 0 {
+			gSignalHandlerDisconnect(v.win.surface, p.mapped)
+		}
+		delete(imageParks, v.win)
+	}
+}
+
+func (w *window) revealImage(v *view) {
+	if !v.deleted && !w.imageInSight(v) {
+		return
+	}
+	pause := time.Since(imageParks[w].views[v])
+	for _, s := range []*imageSlot{&v.source, &v.placeholder} {
+		if s.parked != nil && !s.frameAt.IsZero() {
+			s.frameAt = s.frameAt.Add(pause)
+		}
+		s.leavePark()
+	}
+	w.playImage(v)
+}
+
+func (s *imageSlot) animating() bool {
+	return s.pic != nil && s.pic.frames != nil && !s.finished()
+}
+
 // playImage plays v's animated pictures on the frame clock, unless v is
 // tinted: a tinted animation shows its first frame, as NSH's does.
 func (w *window) playImage(v *view) {
-	if v.deleted || w.styleOf(v).TintColor&0xff != 0 {
+	if v.deleted || w.closing.Load() || !v.source.animating() && !v.placeholder.animating() {
 		return
 	}
+	if w.styleOf(v).TintColor&0xff != 0 {
+		w.stopTintedImage(v)
+		return
+	}
+	parked := v.source.parked != nil || v.placeholder.parked != nil
+	now := time.Now()
 	for _, s := range []*imageSlot{&v.source, &v.placeholder} {
-		if s.pic != nil && s.pic.frames != nil && !s.finished() {
-			if s.frameAt.IsZero() {
-				s.frameAt = time.Now()
+		if s.animating() {
+			if parked {
+				s.parked = v // a second picture loaded while out of sight
+			} else if s.frameAt.IsZero() {
+				s.frameAt = now
 			}
-			if !slices.Contains(w.playing, v) {
-				w.playing = append(w.playing, v)
-			}
-			w.startClock()
 		}
+	}
+	if parked || slices.Contains(w.playing, v) {
+		return
+	}
+	if !w.imageInSight(v) {
+		w.parkImage(v, now)
+		return
+	}
+	w.playing = append(w.playing, v)
+	w.startClock()
+}
+
+func (w *window) stopTintedImage(v *view) {
+	for _, s := range []*imageSlot{&v.source, &v.placeholder} {
+		s.leavePark()
+		if !s.animating() {
+			continue
+		}
+		if s.frame != 0 {
+			s.show(0)
+			w.changed(v)
+		}
+		s.frameAt = time.Time{}
 	}
 }
 
@@ -658,21 +802,20 @@ func (s *imageSlot) finished() bool {
 func (w *window) stepImages(now time.Time) bool {
 	live := w.playing[:0]
 	for _, v := range w.playing {
-		if v.deleted {
+		if v.deleted || !v.source.animating() && !v.placeholder.animating() {
 			continue
 		}
-		tinted := w.styleOf(v).TintColor&0xff != 0
+		if w.styleOf(v).TintColor&0xff != 0 {
+			w.stopTintedImage(v)
+			continue
+		}
+		if !w.imageInSight(v) {
+			w.parkImage(v, now)
+			continue
+		}
 		playing := false
 		for _, s := range []*imageSlot{&v.source, &v.placeholder} {
-			if s.pic == nil || s.pic.frames == nil || s.finished() {
-				continue
-			}
-			if tinted {
-				if s.frame != 0 {
-					s.show(0)
-					w.changed(v)
-				}
-				s.frameAt = time.Time{}
+			if !s.animating() {
 				continue
 			}
 			if s.step(now) {
@@ -836,6 +979,9 @@ func tintInto(dst, src []byte, tint driver.Color) {
 // it, then the source, each fitted by the view's resize mode and position
 // and blurred by its blur radius, as NSH's Linux backend draws them.
 func (w *window) snapshotImage(v *view, tint driver.Color, snap uintptr, width, height float64) {
+	if v.source.parked != nil || v.placeholder.parked != nil {
+		w.revealImage(v)
+	}
 	box := rect{w: width, h: height}
 	now := time.Now()
 	alpha := 1.0
