@@ -701,3 +701,155 @@ func TestListStateOverscanCapAndPrefetch(t *testing.T) {
 		t.Fatalf("grid prefetch = %v, want %v", r[:n], want)
 	}
 }
+
+func TestListStateResizeKeepsEnd(t *testing.T) {
+	l := testList(100, 50, 600)
+	l.resizeKeepEnd = true
+	l.offset = 500
+	if d := l.resizeViewport(400, 0, time.Time{}); d != 200 || l.offset != 700 || l.viewport != 400 {
+		t.Fatalf("shrink 600->400: d=%v offset=%v vp=%v, want 200, 700, 400", d, l.offset, l.viewport)
+	}
+	if d := l.resizeViewport(600, 0, time.Time{}); d != -200 || l.offset != 500 || l.viewport != 600 {
+		t.Fatalf("grow 400->600: d=%v offset=%v vp=%v, want -200, 500, 600", d, l.offset, l.viewport)
+	}
+	// No-op resize and 0-viewport transitions do not shift offset.
+	if d := l.resizeViewport(600, 0, time.Time{}); d != 0 || l.offset != 500 {
+		t.Fatalf("same vp: d=%v offset=%v, want 0, 500", d, l.offset)
+	}
+	if d := l.resizeViewport(0, 0, time.Time{}); d != 0 || l.offset != 500 || l.viewport != 0 {
+		t.Fatalf("collapse to 0: d=%v offset=%v vp=%v, want 0, 500, 0", d, l.offset, l.viewport)
+	}
+	if d := l.resizeViewport(600, 0, time.Time{}); d != 0 || l.offset != 500 || l.viewport != 600 {
+		t.Fatalf("initial layout from 0: d=%v offset=%v vp=%v, want 0, 500, 600", d, l.offset, l.viewport)
+	}
+}
+
+func TestListStateResizeDebt(t *testing.T) {
+	l := testList(100, 50, 600)
+	l.resizeKeepEnd = true
+	l.offset = 0
+	if d := l.resizeViewport(700, 0, time.Time{}); d != 0 || l.offset != 0 || l.resizeDebt != -100 {
+		t.Fatalf("grow at top 600->700: d=%v offset=%v debt=%v, want 0, 0, -100", d, l.offset, l.resizeDebt)
+	}
+	if d := l.resizeViewport(600, 0, time.Time{}); d != 0 || l.offset != 0 || l.resizeDebt != 0 {
+		t.Fatalf("shrink back 700->600: d=%v offset=%v debt=%v, want 0, 0, 0", d, l.offset, l.resizeDebt)
+	}
+}
+
+func TestListStateResizeShortContent(t *testing.T) {
+	l := testList(10, 50, 600)
+	l.endAligned = true
+	l.followEnd = pinSlack
+	l.followPaused = true
+	l.resizeKeepEnd = true
+	l.offset = 0
+	if d := l.resizeViewport(400, 0, time.Time{}); d != 100 || l.offset != 100 {
+		t.Fatalf("short content 600->400: d=%v offset=%v, want 100, 100", d, l.offset)
+	}
+	if d := l.resizeViewport(600, 0, time.Time{}); d != -100 || l.offset != 0 || l.resizeDebt != 0 {
+		t.Fatalf("short content 400->600: d=%v offset=%v debt=%v, want -100, 0, 0", d, l.offset, l.resizeDebt)
+	}
+}
+
+func TestListStateResizeYields(t *testing.T) {
+	// Auto (resizeKeepEnd=false) yields.
+	l := testList(100, 50, 600)
+	l.offset = 500
+	if d := l.resizeViewport(400, 0, time.Time{}); d != 0 || l.offset != 500 {
+		t.Fatalf("auto: d=%v offset=%v, want 0, 500", d, l.offset)
+	}
+
+	// Active pin yields.
+	l = testList(100, 50, 600)
+	l.resizeKeepEnd = true
+	l.offset = 500
+	l.pin = &listPin{index: 10}
+	if d := l.resizeViewport(400, 0, time.Time{}); d != 0 || l.offset != 500 {
+		t.Fatalf("pin: d=%v offset=%v, want 0, 500", d, l.offset)
+	}
+
+	// Active drag yields; watchesScrollOwnership enables lifecycle tracking.
+	l = testList(100, 50, 600)
+	l.resizeKeepEnd = true
+	if !l.watchesScrollOwnership() {
+		t.Fatal("resizeKeepEnd list should watch scroll ownership")
+	}
+	l.offset = 500
+	l.ownership = ownershipDragging
+	if d := l.resizeViewport(400, 0, time.Time{}); d != 0 || l.offset != 500 {
+		t.Fatalf("dragging: d=%v offset=%v, want 0, 500", d, l.offset)
+	}
+
+	// End-following list at the end yields to anchorEndStep.
+	l = testList(100, 50, 600)
+	l.resizeKeepEnd = true
+	l.followEnd = 40
+	l.anchorEndStep(1, 0, false, time.Time{})
+	l.offset = l.ownEnd()
+	if d := l.resizeViewport(400, 0, time.Time{}); d != 0 || l.offset != 4400 {
+		t.Fatalf("following end: d=%v offset=%v, want 0, 4400", d, l.offset)
+	}
+
+	// Active followAnim yields.
+	l = testList(100, 50, 600)
+	l.resizeKeepEnd = true
+	l.offset = 500
+	l.followAnim = true
+	if d := l.resizeViewport(400, 0, time.Time{}); d != 0 || l.offset != 500 {
+		t.Fatalf("followAnim: d=%v offset=%v, want 0, 500", d, l.offset)
+	}
+
+	// Inverted and parent-viewport lists yield.
+	l = testList(100, 50, 600)
+	l.resizeKeepEnd = true
+	l.inverted = true
+	l.offset = 500
+	if l.watchesScrollOwnership() {
+		t.Fatal("inverted resizeKeepEnd list unexpectedly watches scroll ownership")
+	}
+	if d := l.resizeViewport(400, 0, time.Time{}); d != 0 || l.offset != 500 {
+		t.Fatalf("inverted: d=%v offset=%v, want 0, 500", d, l.offset)
+	}
+	l = testList(100, 50, 600)
+	l.resizeKeepEnd = true
+	l.parent = true
+	l.offset = 500
+	if l.watchesScrollOwnership() {
+		t.Fatal("parent resizeKeepEnd list unexpectedly watches scroll ownership")
+	}
+	if d := l.resizeViewport(400, 0, time.Time{}); d != 0 || l.offset != 500 {
+		t.Fatalf("parent: d=%v offset=%v, want 0, 500", d, l.offset)
+	}
+}
+
+func TestListStateResizeDebtClearsOnUserScroll(t *testing.T) {
+	l := testList(100, 50, 600)
+	l.resizeKeepEnd = true
+	l.offset = 0
+	l.resizeViewport(700, 0, time.Time{})
+	if l.resizeDebt != -100 {
+		t.Fatalf("resizeDebt = %v, want -100", l.resizeDebt)
+	}
+	l.movedTo(50, true, time.Time{})
+	if l.resizeDebt != 0 {
+		t.Fatalf("resizeDebt after user scroll = %v, want 0", l.resizeDebt)
+	}
+	l.offset = 0
+	l.resizeViewport(800, 0, time.Time{})
+	if l.resizeDebt != -100 {
+		t.Fatalf("resizeDebt = %v, want -100", l.resizeDebt)
+	}
+	l.jump(200)
+	if l.resizeDebt != 0 {
+		t.Fatalf("resizeDebt after jump = %v, want 0", l.resizeDebt)
+	}
+	l.offset = 0
+	l.resizeViewport(900, 0, time.Time{})
+	if l.resizeDebt != -100 {
+		t.Fatalf("resizeDebt = %v, want -100", l.resizeDebt)
+	}
+	l.setMirrored(true)
+	if l.resizeDebt != 0 {
+		t.Fatalf("resizeDebt after setMirrored = %v, want 0", l.resizeDebt)
+	}
+}

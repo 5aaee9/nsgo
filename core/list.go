@@ -89,6 +89,10 @@ type List struct {
 	// ListAlignEnd / MaintainVisibleContentPosition (e.g. pausing auto-follow
 	// while viewing an older focused slice that paginates forward at its end).
 	FollowEnd func() bool
+	// ResizeAnchor controls how a non-inverted list in its own viewport
+	// adjusts its scroll offset when its viewport resizes. Inverted lists,
+	// horizontal right-to-left lists, and ListViewportParent lists ignore it.
+	ResizeAnchor ListResizeAnchor
 	// Gap separates rows, ColumnGap columns; the style's padding is the
 	// content's.
 	Gap       Points
@@ -213,6 +217,17 @@ type ListAlignment uint8
 const (
 	ListAlignStart ListAlignment = iota
 	ListAlignEnd
+)
+
+// ListResizeAnchor is how a non-inverted list in its own viewport adjusts its
+// scroll offset when its viewport resizes.
+type ListResizeAnchor uint8
+
+const (
+	// ListResizeAuto keeps the offset unless the list follows its end.
+	ListResizeAuto ListResizeAnchor = iota
+	// ListResizeKeepEnd keeps the content at the viewport's end edge in place.
+	ListResizeKeepEnd
 )
 
 // ListPosition is where a list's viewport starts among its rows: the
@@ -513,6 +528,7 @@ func (t *Tree) mountList(cx *Scope, parent *node, l List) {
 			st.followEnd = max(st.followEnd, pinSlack)
 		}
 		st.animateFollowEnd = l.AnimateFollowEnd && !st.inverted && st.followEnd >= 0
+		st.resizeKeepEnd = l.ResizeAnchor == ListResizeKeepEnd && !l.Inverted
 	}
 
 	var v *node
@@ -1079,13 +1095,13 @@ func (t *Tree) updateList(v *node) bool {
 			ln.crossExtent = maxCross
 		}
 	}
+	anchor += st.takeSpliceAnchor()
 	if !st.parent {
 		vp := ln.main(v.frame.Size)
 		if st.viewport > 0 && vp != st.viewport {
-			st.resized = true
-			st.resizedCommit = t.commits
+			st.resized, st.resizedCommit = true, t.commits
 		}
-		st.viewport = vp
+		anchor += st.resizeViewport(vp, anchor, now)
 	}
 	cross := ln.cross(v.frame.Size) - ln.cross(Size{Width: b.Left + b.Right, Height: b.Top + b.Bottom})
 	if st.hasCross && cross != st.crossSize {
@@ -1093,7 +1109,6 @@ func (t *Tree) updateList(v *node) bool {
 		st.resizedCommit = t.commits
 	}
 	st.crossSize, st.hasCross = cross, true
-	anchor += st.takeSpliceAnchor()
 	beforeAnchor := anchor
 	reduceMotion := t.root.Env().reduce.GetUntracked()
 	endBy, endTo, endHasTo, endAnim := st.anchorEndStep(t.commits, beforeAnchor, !reduceMotion, now)
@@ -1136,6 +1151,7 @@ func (t *Tree) updateList(v *node) bool {
 		st.pin = nil
 		st.cancelFollowAnim()
 		st.spliceRow = 0
+		st.resizeDebt = 0
 		// Where the app scrolled the list may be near its start.
 		st.moved = true
 		if cmd.pin != nil {

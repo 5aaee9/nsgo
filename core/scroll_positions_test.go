@@ -879,3 +879,184 @@ func TestOverflowHitAreasStayAccurateAcrossPacingReclaimAndHitSlop(t *testing.T)
 		t.Fatal("overflowing action button was not hit after reclaim and recreate")
 	}
 }
+
+func TestListResizeKeepEndOneCommit(t *testing.T) {
+	var height *Signal[Points]
+	h := newHost(t, Size{Width: 400, Height: 600}, func(cx *Scope) Node {
+		height = NewSignal(cx, Points(600))
+		return List{
+			TestID:        "list",
+			StyleFunc:     func() Style { return Style{Width: Pt(400), Height: Pt(height.Get())} },
+			EstimatedSize: 50,
+			ResizeAnchor:  ListResizeKeepEnd,
+			Count:         func() int { return 100 },
+			Row: func(cx *Scope, r ListRow) Node {
+				return View{Style: Style{Height: Pt(50)}}
+			},
+		}
+	})
+	h.commit()
+	h.paced()
+	list := h.find("list")
+
+	h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: list.id, Point: Point{Y: 500}})
+	h.commit()
+	h.paced()
+
+	height.Set(400)
+	b := h.commit()
+	var scrollBy Points
+	for _, it := range b.Items {
+		if it.ID != list.id {
+			continue
+		}
+		if it.Kind == driver.ItemScrollTo {
+			t.Fatalf("resize unexpectedly emitted ItemScrollTo: %+v", it)
+		}
+		if it.Kind == driver.ItemScrollBy {
+			scrollBy += it.Point.Y
+		}
+	}
+	if scrollBy != 200 || list.list.st.offset != 700 {
+		t.Fatalf("shrink 600->400: scrollBy=%v offset=%v, want 200, 700", scrollBy, list.list.st.offset)
+	}
+
+	b2 := h.commit()
+	for _, it := range b2.Items {
+		if it.ID == list.id && (it.Kind == driver.ItemScrollBy || it.Kind == driver.ItemScrollTo) {
+			t.Fatalf("next commit unexpectedly scrolled: %+v", it)
+		}
+	}
+}
+
+func TestListResizeKeepEndFollowing(t *testing.T) {
+	var height *Signal[Points]
+	h := newHost(t, Size{Width: 400, Height: 600}, func(cx *Scope) Node {
+		height = NewSignal(cx, Points(600))
+		return List{
+			TestID:                         "list",
+			StyleFunc:                      func() Style { return Style{Width: Pt(400), Height: Pt(height.Get())} },
+			EstimatedSize:                  50,
+			MaintainVisibleContentPosition: &VisibleContentPosition{AutoscrollToBottomThreshold: 40},
+			ResizeAnchor:                   ListResizeKeepEnd,
+			Count:                          func() int { return 30 },
+			Row: func(cx *Scope, r ListRow) Node {
+				return View{Style: Style{Height: Pt(50)}}
+			},
+		}
+	})
+	h.commit()
+	h.paced()
+	list := h.find("list")
+
+	// Scroll to the end (30*50 - 600 = 900).
+	h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: list.id, Point: Point{Y: 900}})
+	h.commit()
+	h.paced()
+
+	// Shrink by 200: end-following owns the shift, total ScrollBy must be 200 (not 400).
+	height.Set(400)
+	b := h.commit()
+	var scrollBy Points
+	for _, it := range b.Items {
+		if it.ID != list.id {
+			continue
+		}
+		if it.Kind == driver.ItemScrollTo {
+			t.Fatalf("resize while following unexpectedly emitted ItemScrollTo: %+v", it)
+		}
+		if it.Kind == driver.ItemScrollBy {
+			scrollBy += it.Point.Y
+		}
+	}
+	if scrollBy != 200 || list.list.st.offset != 1100 {
+		t.Fatalf("following resize: scrollBy=%v offset=%v, want 200, 1100", scrollBy, list.list.st.offset)
+	}
+}
+
+func TestListResizeKeepEndFollowPaused(t *testing.T) {
+	var height *Signal[Points]
+	var follow *Signal[bool]
+	h := newHost(t, Size{Width: 400, Height: 600}, func(cx *Scope) Node {
+		height = NewSignal(cx, Points(600))
+		follow = NewSignal(cx, false)
+		return List{
+			TestID:        "list",
+			StyleFunc:     func() Style { return Style{Width: Pt(400), Height: Pt(height.Get())} },
+			EstimatedSize: 50,
+			Alignment:     ListAlignEnd,
+			FollowEnd:     follow.Get,
+			ResizeAnchor:  ListResizeKeepEnd,
+			Count:         func() int { return 30 },
+			Row: func(cx *Scope, r ListRow) Node {
+				return View{Style: Style{Height: Pt(50)}}
+			},
+		}
+	})
+	h.commit()
+	h.paced()
+	list := h.find("list")
+
+	height.Set(400)
+	b := h.commit()
+	var scrollBy Points
+	for _, it := range b.Items {
+		if it.ID == list.id && it.Kind == driver.ItemScrollBy {
+			scrollBy += it.Point.Y
+		}
+	}
+	if scrollBy != 200 || list.list.st.offset != 1100 {
+		t.Fatalf("followPaused resize: scrollBy=%v offset=%v, want 200, 1100", scrollBy, list.list.st.offset)
+	}
+}
+
+func TestListResizeKeepEndWithSplice(t *testing.T) {
+	var height *Signal[Points]
+	var items *Signal[[]int]
+	initial := make([]int, 20)
+	for i := range initial {
+		initial[i] = 100 + i
+	}
+	h := newHost(t, Size{Width: 400, Height: 600}, func(cx *Scope) Node {
+		height = NewSignal(cx, Points(600))
+		items = NewSignalFunc(cx, initial, nil)
+		return List{
+			TestID:        "list",
+			StyleFunc:     func() Style { return Style{Width: Pt(400), Height: Pt(height.Get())} },
+			EstimatedSize: 50,
+			ResizeAnchor:  ListResizeKeepEnd,
+			Count:         func() int { return len(items.Get()) },
+			Key:           func(i int) any { return items.Get()[i] },
+			Row: func(cx *Scope, r ListRow) Node {
+				return View{Style: Style{Height: Pt(50)}}
+			},
+		}
+	})
+	h.commit()
+	h.paced()
+	list := h.find("list")
+
+	// Scroll to 200: row 15 (key 115, natural 750..800) sits at viewport bottom (600).
+	h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: list.id, Point: Point{Y: 200}})
+	h.commit()
+	h.paced()
+
+	// Prepend 4 rows (+200pt) and shrink viewport 600->400 in the same commit.
+	h.root.Batch(func() {
+		items.Set(append([]int{96, 97, 98, 99}, items.GetUntracked()...))
+		height.Set(400)
+	})
+	b := h.commit()
+	var scrollBy Points
+	for _, it := range b.Items {
+		if it.ID == list.id && it.Kind == driver.ItemScrollBy {
+			scrollBy += it.Point.Y
+		}
+	}
+	st := &list.list.st
+	// Key 115 moved to index 19 (natural 950..1000); its bottom edge stays at viewport bottom (400).
+	rowEndInViewport := st.toContent(st.itemAt(19), 50) + 50 - st.offset
+	if scrollBy != 400 || st.offset != 600 || rowEndInViewport != 400 {
+		t.Fatalf("splice+resize: scrollBy=%v offset=%v rowEnd=%v, want 400, 600, 400", scrollBy, st.offset, rowEndInViewport)
+	}
+}

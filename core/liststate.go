@@ -87,6 +87,12 @@ type listState struct {
 	resizedCommit int
 	crossSize     Points
 	hasCross      bool
+	// resizeKeepEnd keeps content at the viewport's end edge in place when a
+	// non-inverted own-viewport list resizes while not following its end;
+	// resizeDebt remembers offset deltas clipped by scroll bounds so reversing
+	// the resize does not drift.
+	resizeKeepEnd bool
+	resizeDebt    Points
 	// ownership tracks an active drag or settling release on an end-following
 	// list so anchorEndStep pauses while a gesture owns the scroll.
 	ownership    scrollOwnership
@@ -330,7 +336,7 @@ func (s *listState) setMirrored(mirrored bool) {
 	}
 	s.cancelFollowAnim()
 	s.mirrored, s.inverted = mirrored, !s.inverted
-	s.anchoredEnd, s.spliceRow = nan, 0
+	s.anchoredEnd, s.spliceRow, s.resizeDebt = nan, 0, 0
 }
 
 // chat reports whether the list is List.Inverted, whichever end that puts
@@ -751,10 +757,40 @@ func (s *listState) measureBatch(items []measuredItem, extras [3]Points, hasExtr
 }
 
 // watchesScrollOwnership reports whether the list mounts scroll lifecycle
-// events for itself to pause following its end while a user gesture owns the
-// scroll: own-viewport lists other than chats that follow their end.
+// events for itself to track active user gestures: own-viewport lists other
+// than chats that follow their end or anchor resizes to their end.
 func (s *listState) watchesScrollOwnership() bool {
-	return !s.parent && !s.chat() && s.followEnd >= 0
+	return !s.parent && !s.chat() && (s.followEnd >= 0 || s.resizeKeepEnd)
+}
+
+func (s *listState) followsEnd(anchored Points, now time.Time) bool {
+	return s.followEnd >= 0 && !s.followPaused && !isNaN(s.anchoredEnd) &&
+		!s.userOwnsScroll(now) && s.anchoredEnd+anchored-s.offset <= s.followEnd
+}
+
+// resizeViewport updates s.viewport to vp and, when resizeKeepEnd is active
+// and no higher-priority policy owns the scroll, shifts s.offset so the
+// content at the viewport's end edge stays in place. anchored is the scroll
+// delta already applied to s.offset in this pass and not yet folded into
+// s.anchoredEnd.
+func (s *listState) resizeViewport(vp, anchored Points, now time.Time) Points {
+	was := s.viewport
+	if vp == was {
+		return 0
+	}
+	keep := s.resizeKeepEnd && was > 0 && vp > 0 && !s.inverted && !s.parent &&
+		s.pin == nil && !s.followAnim && s.ownership != ownershipDragging &&
+		!s.followsEnd(anchored, now)
+	s.viewport = vp
+	if !keep {
+		s.resizeDebt = 0
+		return 0
+	}
+	want, at := was-vp+s.resizeDebt, s.offset
+	s.offset = s.clamped(at + want)
+	d := s.offset - at
+	s.resizeDebt = want - d
+	return d
 }
 
 // scrollLifecycle updates gesture ownership for a scroll lifecycle event.
@@ -978,6 +1014,7 @@ func (s *listState) endFollowAnim() {
 // follows it at once, and inverted lists anchor to it.
 func (s *listState) jump(offset Points) {
 	s.spliceRow = 0
+	s.resizeDebt = 0
 	s.cancelFollowAnim()
 	s.offset = offset
 	if s.inverted {
@@ -1070,6 +1107,7 @@ func (s *listState) movedTo(at Points, settled bool, now time.Time) {
 		// Not a platform's rounding: the user scrolled.
 		s.moved = true
 		s.spliceRow = 0
+		s.resizeDebt = 0
 	}
 	s.offset = at
 	if s.followAnim {
