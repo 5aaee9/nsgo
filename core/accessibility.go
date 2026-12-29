@@ -24,7 +24,7 @@ const (
 
 // SetAccessibilityFocus moves the screen reader's focus to the element, as after a change the user should hear about first. The web and desktops move the keyboard focus with it, to a field at least, so under a confined owner it does only as Scope.Confine allows.
 func (r *Ref) SetAccessibilityFocus() {
-	if r.placed() && r.t.coveredPage(r.n) == nil && r.t.mayMoveFocus(r.n.owner) {
+	if r.placed() && r.t.coveredPage(r.n) == nil && !r.t.inertInTree(r.n) && r.t.mayMoveFocus(r.n.owner) {
 		r.t.command(driver.ItemAccessibilityFocus, r.n)
 	}
 }
@@ -33,7 +33,7 @@ func (r *Ref) SetAccessibilityFocus() {
 // with the given ID (or TestID when ID is empty) inside the referenced Canvas.
 // Under a confined owner it does only as Scope.Confine allows.
 func (r *Ref) SetAccessibilityFocusNode(id string) {
-	if id != "" && r.placed() && r.t.coveredPage(r.n) == nil && r.t.mayMoveFocus(r.n.owner) {
+	if id != "" && r.placed() && r.t.coveredPage(r.n) == nil && !r.t.inertInTree(r.n) && r.t.mayMoveFocus(r.n.owner) {
 		r.t.commands = append(r.t.commands, driver.MountItem{
 			Kind:  driver.ItemAccessibilityFocus,
 			ID:    r.n.id,
@@ -304,6 +304,12 @@ func (n *node) sentPropsWith(hasTooltips bool) driver.ViewProps {
 		p.Role, p.Label, p.Description, p.Hint = RoleNone, "", "", ""
 		p.Accessible, p.Focusable, p.NoFocus = driver.AccessibleNo, false, true
 	}
+	if n.inert {
+		// Some backends keep the focus from a field or a control only when it is disabled, whatever NoFocus says.
+		p.Accessible, p.ElementsHidden = driver.AccessibleNo, true
+		p.LiveRegion = LiveRegionNone
+		p.Disabled, p.NoFocus, p.Focusable = true, true, false
+	}
 	return p
 }
 
@@ -338,7 +344,7 @@ func isControl(role Role) bool {
 // holdsControl reports whether assistive technology would offer a control inside n.
 func (n *node) holdsControl() bool {
 	for _, c := range n.children {
-		if c.deleted || c.hoist != nil || c.tooltipOwner != nil || c.props.ElementsHidden || c.style.Display == DisplayNone || c.style.Visibility == VisibilityHidden {
+		if c.deleted || c.hoist != nil || c.tooltipOwner != nil || c.ownInert || c.props.ElementsHidden || c.style.Display == DisplayNone || c.style.Visibility == VisibilityHidden {
 			continue
 		}
 		if c.kind != 0 && c.props.Accessible != driver.AccessibleNo &&
@@ -356,7 +362,7 @@ func (n *node) matchText(m *tooltipWordMatcher) {
 		if m.mismatch {
 			return
 		}
-		if c.deleted || c.style.Display == DisplayNone || c.props.ElementsHidden {
+		if c.deleted || c.ownInert || c.style.Display == DisplayNone || c.props.ElementsHidden {
 			continue
 		}
 		var s string
@@ -377,7 +383,7 @@ func (n *node) matchText(m *tooltipWordMatcher) {
 // technology would read, separated by spaces.
 func (n *node) appendText(b *strings.Builder) {
 	for _, c := range n.children {
-		if c.deleted || c.style.Display == DisplayNone || c.props.ElementsHidden {
+		if c.deleted || c.ownInert || c.style.Display == DisplayNone || c.props.ElementsHidden {
 			continue
 		}
 		var s string

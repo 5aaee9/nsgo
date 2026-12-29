@@ -414,6 +414,9 @@ type Tree struct {
 	// without one skip their walk; pointersMoved asks the next commit
 	// for it (updatePointerEvents).
 	pointerStyled, pointersMoved bool
+	// inertUsed is set once a view has been inert, as apps without one skip
+	// the walk; inertMoved asks the next commit for it (updateInert).
+	inertUsed, inertMoved bool
 	// replacing holds, by element and component type, the fields an
 	// XFunc beside them replaces (twins.go).
 	replacing map[reflect.Type][]twin
@@ -517,6 +520,8 @@ type nodeExtra struct {
 	tooltipNames bool
 	// yields is View.YieldsToControls, and yielded that such a view holds an accessible control now (updateYielding).
 	yields, yielded bool
+	// ownInert is View.Inert or what InertFunc returned last; node.inert is what it comes to with the views around it.
+	ownInert bool
 
 	labels *labelRelations
 	// viewMenu is the system's menu a tap on the view opens (IOSViewProps.Menu);
@@ -621,6 +626,7 @@ type node struct {
 	confines                   bool
 	transformed                bool
 	hidden                     bool
+	inert                      bool // it or a view around it, up to its modal, is View.Inert (updateInert)
 	noScrollAnchor             bool
 	covered                    bool // a screen DisplayNone hides only as another of its stack covers it: its view hides, its layout stays as it last showed
 	headerView                 bool
@@ -2082,6 +2088,8 @@ func (t *Tree) newNode(kind driver.ViewKind, parent *node, owner *Scope) *node {
 		layoutDirty:   true,
 		childrenDirty: true,
 		rtl:           t.rtl,
+		// A row made as the commit lays out is right from its first props.
+		inert: parent != nil && parent.inert && kind != driver.KindModal,
 	}
 	t.pointersMoved = t.pointerStyled
 	if kind != 0 {
@@ -2149,6 +2157,7 @@ func (n *node) inFlow() bool {
 }
 
 func (t *Tree) childrenChanged(n *node) {
+	t.inertMoved = t.inertUsed
 	t.invalidatePageOrigins()
 	for n != nil && n.kind == 0 {
 		n = n.parent
@@ -3288,6 +3297,14 @@ func (t *Tree) updatePointerEvents() {
 			n.pointerNone, n.pointerTarget = true, false
 			return false
 		}
+		if n.inert {
+			// Nothing inside takes the pointer whatever it asks for, but a modal decides for itself.
+			n.pointerNone, n.pointerTarget = true, false
+			for _, k := range n.children {
+				mark(k, false)
+			}
+			return false
+		}
 		own := cmpOr(n.style.PointerEvents, n.ownPointer)
 		switch own {
 		case PointerEventsNone:
@@ -3322,6 +3339,17 @@ func (t *Tree) updatePointerEvents() {
 			}
 			return
 		}
+		if n.inert {
+			// Each view says so itself, as an overlay declared inside mounts elsewhere.
+			if n.kind != 0 && n.props.PointerEvents != PointerEventsNone {
+				n.ownProps().PointerEvents = PointerEventsNone
+				t.touch(n)
+			}
+			for _, k := range n.children {
+				apply(k, false)
+			}
+			return
+		}
 		v := cmpOr(n.style.PointerEvents, n.ownPointer)
 		switch {
 		case n.pointerNone && n.pointerTarget:
@@ -3343,6 +3371,164 @@ func (t *Tree) updatePointerEvents() {
 	}
 	mark(t.view, false)
 	apply(t.view, false)
+}
+
+// setInert records whether view n itself is inert, for the next commit to
+// carry to what is inside it.
+func (t *Tree) setInert(n *node, on bool) {
+	if n.ownInert == on {
+		return
+	}
+	n.ownExtra().ownInert = on
+	t.inertUsed, t.inertMoved = true, true
+	t.touch(n)
+}
+
+// inertInTree reports whether n is inert by the views as they are now, for
+// what comes before the commit that carries a change to node.inert.
+func (t *Tree) inertInTree(n *node) bool {
+	if !t.inertUsed {
+		return false
+	}
+	for ; n != nil && n.kind != driver.KindModal; n = n.parent {
+		if n.ownInert {
+			return true
+		}
+	}
+	return false
+}
+
+// updateInert works out which nodes are inert: those in an inert view, by
+// the app's tree, so that its overlays are too, up to a modal, which is a
+// scope of its own.
+func (t *Tree) updateInert() {
+	t.inertMoved = false
+	if t.view == nil {
+		return
+	}
+	changed := false
+	var walk func(n *node, inert bool)
+	walk = func(n *node, inert bool) {
+		inert = n.kind != driver.KindModal && (inert || n.ownInert)
+		if n.inert != inert {
+			n.inert, changed = inert, true
+			if n.kind != 0 {
+				t.touch(n)
+				if inert {
+					t.endInput(n)
+				}
+			}
+		}
+		for _, k := range n.children {
+			walk(k, inert)
+		}
+	}
+	walk(t.view, false)
+	if !changed {
+		return
+	}
+	t.pointerStyled, t.pointersMoved = true, true
+	t.backPlaces = nil
+	if len(t.keys) > 0 || len(t.typings) > 0 {
+		t.keysChanged = true
+	}
+	if len(t.tooltips) > 0 {
+		t.tooltipsDirty = true
+	}
+}
+
+// endInput ends what the user was doing on n as it turns inert, as it hears
+// no more of it: its hover and press, its tooltip, its pointer lock, and the
+// touches and the drag it follows, which the app hears were taken from it.
+func (t *Tree) endInput(n *node) {
+	t.setState(n, stateHovered|statePressed, false)
+	if n.tip != nil {
+		t.after(n, func() {
+			if n.tip != nil {
+				t.hoverTip(n, false)
+			}
+		})
+	}
+	if tip := n.text.spanTip(); tip != nil {
+		t.after(n, tip.hide)
+	}
+	if lock := t.pointerLock; lock != nil && lock.node == n {
+		t.after(n, func() { t.releasePointer(lock, true) })
+	}
+	s := &t.touches
+	responds, hears := s.responder == n, false
+	for _, path := range s.paths {
+		hears = hears || slices.Contains(path, n)
+	}
+	if responds || hears {
+		about, last := s.about, s.last
+		last.Phase, last.Touches = TouchCancel, slices.Clone(last.Touches)
+		for i := range last.Touches {
+			last.Touches[i].Changed = true
+		}
+		// Off the fingers' paths, or its claims would take the next move.
+		t.discardTouch(n)
+		t.after(n, func() {
+			if r := n.responder; responds && r != nil {
+				t.respond(n, r.OnTerminate, about, &last)
+			}
+			if fn := n.h.touch; hears && fn != nil && n.alive() {
+				e := t.localTouches(n, &last)
+				t.within(n.owner, func() { fn(e) })
+			}
+		})
+	}
+	if d := t.drag; d != nil && d.source == n {
+		t.after(n, func() {
+			if t.drag == d {
+				t.finishViewDrag(false)
+			}
+		})
+	}
+}
+
+// inertDrops reports whether an inert view does not hear ev: input that
+// starts or goes on there. It still hears what it had end or change by
+// itself, such as the focus or the pointer leaving, a scroll, a load, the
+// text of a field and the end of a gesture, or the core and the app would
+// keep a state the platform left.
+func inertDrops(ev driver.Event) bool {
+	switch ev.Kind {
+	case driver.EventPress, driver.EventPressDown, driver.EventPressUp, driver.EventLongPress, driver.EventContextMenu,
+		driver.EventAccessibilityAction, driver.EventSelectionAction, driver.EventSubmitEditing,
+		driver.EventMouseEnter, driver.EventMouseMove, driver.EventWheel, driver.EventFileDragEnter, driver.EventFileDrop,
+		driver.EventValueDragEnter, driver.EventValueDragMove, driver.EventValueDrop:
+		return true
+	case driver.EventPan, driver.EventPinch, driver.EventRotation, driver.EventViewDrag:
+		return ev.Phase == GestureBegan || ev.Phase == GestureChanged
+	}
+	return false
+}
+
+// inertTouch reports whether a finger of ev goes down on an inert view, which
+// the platform or the last commit's layout still finds there.
+func (t *Tree) inertTouch(ev driver.Event) bool {
+	if !t.inertUsed || ev.Phase != GestureBegan {
+		return false
+	}
+	for _, p := range ev.Touches {
+		if !p.Changed {
+			continue
+		}
+		n := t.node(ev.ID)
+		if g := ev.TouchGeometry; g != nil {
+			if id, ok := g.Targets[p.ID]; ok {
+				n = t.node(id)
+			}
+		}
+		if n == nil {
+			n = t.hitLeafAt(p.PagePosition)
+		}
+		if t.inertInTree(n) {
+			return true
+		}
+	}
+	return false
 }
 
 // restyleGroup restyles the nodes inside group n that follow its states.
@@ -3397,6 +3583,11 @@ func (t *Tree) mountView(cx *Scope, parent *node, v *View) {
 	t.bindClasses(cx, n, v.Class, v.ClassFunc)
 	t.bindStylePtr(cx, n, &v.Style, v.StyleFunc)
 	t.setViewParts(n, v)
+	if inert := v.InertFunc; inert != nil {
+		cx.renderEffect(func() { t.setInert(n, v.Inert || inert()) })
+	} else {
+		t.setInert(n, v.Inert)
+	}
 	t.bindActiveDescendant(cx, n, v.ActiveDescendant, v.ActiveDescendantFunc)
 	t.bindControls(cx, n, v.Controls, v.ControlsFunc)
 	t.bindAccessibility(cx, n, a11y{labelFunc: v.LabelFunc, hintFunc: v.HintFunc, descriptionFunc: v.AccessibilityDescriptionFunc, value: v.AccessibilityValue, expanded: v.Expanded, expandable: v.Expandable,
@@ -4215,16 +4406,22 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		t.mouseButton(ev, false)
 		return
 	case driver.EventAuxClick:
-		t.queueAuxClick(ev)
+		if !t.inertInTree(t.node(ev.ID)) && !t.inertInTree(t.node(driver.NodeID(ev.Index))) {
+			t.queueAuxClick(ev)
+		}
 		return
 	case driver.EventPointerDelta, driver.EventPointerUnlocked:
 		t.pointerLockEvent(ev)
 		return
 	case driver.EventTouch:
-		t.touched(ev)
+		if !t.inertTouch(ev) {
+			t.touched(ev)
+		}
 		return
 	case driver.EventViewDrag:
-		t.nativeViewDrag(ev)
+		if !inertDrops(ev) || !t.inertInTree(t.node(ev.ID)) {
+			t.nativeViewDrag(ev)
+		}
 		return
 	case driver.EventInputModality:
 		t.inputModality(ev.Count)
@@ -4251,7 +4448,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		// Escape on a view of an overlay is that overlay's, a confined owner's only while the focus is within it.
 		var overlay *node
 		for p := n; p != nil && overlay == nil; p = p.parent {
-			if p.h.cancel != nil && t.focusWithin(confinement(p.owner)) {
+			if p.h.cancel != nil && !t.inertInTree(p) && t.focusWithin(confinement(p.owner)) {
 				overlay = p
 			}
 		}
@@ -4412,6 +4609,9 @@ func (t *Tree) Dispatch(ev driver.Event) {
 	if t.inInactiveScreen(n) && ev.Kind != driver.EventBlur &&
 		ev.Kind != driver.EventLoadStart && ev.Kind != driver.EventProgress &&
 		ev.Kind != driver.EventLoad && ev.Kind != driver.EventLoadEnd && ev.Kind != driver.EventError {
+		return
+	}
+	if inertDrops(ev) && t.inertInTree(n) {
 		return
 	}
 	switch ev.Kind {
@@ -5151,7 +5351,7 @@ func (t *Tree) Wheel(ev driver.Event) bool {
 		}
 	}
 	n := t.node(ev.ID)
-	if n == nil || t.inInactiveScreen(n) {
+	if n == nil || t.inInactiveScreen(n) || t.inertInTree(n) {
 		return false
 	}
 	return t.wheel(n, ev)
@@ -5242,7 +5442,7 @@ func (t *Tree) keyDown(ev driver.Event) bool {
 	}
 	t.observeKeyCode(ev.KeyCode, ev.Text)
 	n := t.node(ev.ID)
-	if n != nil && t.inInactiveScreen(n) {
+	if n != nil && (t.inInactiveScreen(n) || t.inertInTree(n)) {
 		return false
 	}
 	if n != nil && n.kind == driver.KindInput {
@@ -5302,7 +5502,7 @@ func (t *Tree) passKeyUp(ev driver.Event) {
 func (t *Tree) keyUp(ev driver.Event) {
 	t.holdKey(ev.Text, ev.KeyCode, -1)
 	n := t.node(ev.ID)
-	if n != nil && t.inInactiveScreen(n) {
+	if n != nil && (t.inInactiveScreen(n) || t.inertInTree(n)) {
 		return
 	}
 	if n != nil && n.kind == driver.KindInput {
@@ -5354,7 +5554,7 @@ func (t *Tree) valueDropEvent(ev driver.Event, includePayload bool) ValueDropEve
 func (t *Tree) mouseButton(ev driver.Event, down bool) {
 	t.holdMouseButton(ev.Button, down)
 	n := t.node(ev.ID)
-	if n == nil || t.inInactiveScreen(n) {
+	if n == nil || t.inInactiveScreen(n) || t.inertInTree(n) {
 		return
 	}
 	t.activated = n.owner

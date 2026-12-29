@@ -349,6 +349,7 @@ func (t *Tree) setView(n *node, v *View) {
 	}
 	n.setBase(t, &base)
 	t.setViewParts(n, v)
+	t.setInert(n, v.Inert || read(v.InertFunc))
 	t.bindActiveDescendant(nil, n, v.ActiveDescendant, v.ActiveDescendantFunc)
 	t.bindControls(nil, n, v.Controls, v.ControlsFunc)
 	t.rebind(n, boundValues{pan: v.PanValues, pinch: v.PinchValue, rotation: v.RotationValue})

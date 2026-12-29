@@ -942,7 +942,7 @@ const (
 	viewCovered
 )
 
-// keyPlaces finds where the owners of the views show. A view shows when the root view holds it, through the places of Holders, and neither it nor a view around it is DisplayNone (a stack's screen below the top, a Suspense's waiting content) or a modal dismissed. A region, such as an Each's row, shows unless all it holds is hidden. A modal covers what shows outside it; nothing covers the topmost modal, nor a Topmost overlay of a host from the root view to it, which shows above that host's modals.
+// keyPlaces finds where the owners of the views show. A view shows when the root view holds it, through the places of Holders, and neither it nor a view around it is DisplayNone (a stack's screen below the top, a Suspense's waiting content), a modal dismissed or, up to the modal it is in, inert. A region, such as an Each's row, shows unless all it holds is hidden. A modal covers what shows outside it; nothing covers the topmost modal, nor a Topmost overlay of a host from the root view to it, which shows above that host's modals.
 func (t *Tree) keyPlaces() *keyPlaces {
 	return t.keyPlacesOf(0)
 }
@@ -1076,8 +1076,8 @@ func (t *Tree) keyPlacesWanted(wants func(*Scope) bool) *keyPlaces {
 	top := hosts[len(hosts)-1]
 	p.modal = len(hosts) > 1
 	// walk reports whether n shows.
-	var walk func(n *node, above bool) bool
-	walk = func(n *node, above bool) bool {
+	var walk func(n *node, above, inert bool) bool
+	walk = func(n *node, above, inert bool) bool {
 		if n.deleted || n.style.Display == DisplayNone || n.hoist != nil && n.hoist.dismissed ||
 			n.screen != nil && (n.screen.under || n.screen.leaving || n.screen.popped) {
 			return false
@@ -1085,16 +1085,17 @@ func (t *Tree) keyPlacesWanted(wants func(*Scope) bool) *keyPlaces {
 		if n == top || n.hoist != nil && slices.ContainsFunc(hosts[1:], func(m *node) bool { return aboveModal(n, m) }) {
 			above = true
 		}
+		inert = n.kind != driver.KindModal && (inert || n.ownInert)
 		hidden, shown := false, false
 		for _, c := range n.children {
-			if walk(c, above) {
+			if walk(c, above, inert) {
 				shown = true
 			} else if !c.deleted {
 				hidden = true
 			}
 		}
 		// A region is no view: it is hidden with its content, as an Each's row is whose screen another covers.
-		if n.kind == 0 && hidden && !shown {
+		if inert || n.kind == 0 && hidden && !shown {
 			return false
 		}
 		if wants(n.owner) {
@@ -1106,7 +1107,7 @@ func (t *Tree) keyPlacesWanted(wants func(*Scope) bool) *keyPlaces {
 		}
 		return true
 	}
-	walk(t.view, len(hosts) == 1)
+	walk(t.view, len(hosts) == 1, false)
 	return p
 }
 

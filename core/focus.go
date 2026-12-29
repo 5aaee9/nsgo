@@ -278,7 +278,7 @@ func (t *Tree) overlaysAbove() []*node {
 }
 
 func nodeHiddenForFocus(n *node) bool {
-	return n == nil || n.deleted || n.hidden || n.style.Display == DisplayNone || n.style.Visibility == VisibilityHidden ||
+	return n == nil || n.deleted || n.hidden || n.inert || n.ownInert || n.style.Display == DisplayNone || n.style.Visibility == VisibilityHidden ||
 		(n.hoist != nil && n.hoist.dismissed) || (n.screen != nil && (n.screen.under || n.screen.leaving || n.screen.popped))
 }
 

@@ -111,6 +111,9 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 			t.updateFocusVisible()
 			t.updateFocusHint()
 		}
+		if t.inertMoved {
+			t.updateInert()
+		}
 		if t.pointersMoved {
 			t.updatePointerEvents()
 		}
@@ -120,8 +123,8 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 			t.deliverAuxClicks()
 		}
 		if t.remounting {
-			if n := t.focus; n != nil && (n.input != nil || !n.created) && !n.deleted && n.hidden {
-				// Remount dropped ItemFocus for this hidden view, so the new
+			if n := t.focus; n != nil && !n.deleted && (n.inert || n.hidden && (n.input != nil || !n.created)) {
+				// Remount dropped ItemFocus for this hidden or inert view, so the new
 				// native tree will never focus or report a blur for it.
 				t.setState(n, stateFocused, false)
 				if n.input != nil {
@@ -162,10 +165,10 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 	t.emitKeyEdgeScrolls()
 	// The user's input let its owner move the focus until what it caused was committed.
 	t.activated = nil
-	if n := t.blurredHidden; n != nil && (t.focus != n || n.deleted || !n.hidden && t.coveredPage(n) == nil) {
+	if n := t.blurredHidden; n != nil && (t.focus != n || n.deleted || !n.hidden && !n.inert && t.coveredPage(n) == nil) {
 		t.blurredHidden = nil
 	}
-	// Resign the old editor before the platform hides it or focuses its replacement, and any view on a page another covers.
+	// Resign the old editor before the platform hides it or focuses its replacement, and any view on a page another covers or turned inert.
 	// Keep focus state native-reported, and target only the view that stopped showing.
 	if !t.remounting {
 		if len(t.blurLeaving) > 0 {
@@ -183,7 +186,7 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 				// The platform gave it the focus late, as from a modal that closed after the push.
 				page.screen.focus = n
 			}
-			if page != nil || n.input != nil && n.hidden {
+			if page != nil || n.inert || n.input != nil && n.hidden {
 				t.blurredHidden = n
 				t.items = slices.Insert(t.items, 0, driver.MountItem{Kind: driver.ItemBlur, ID: n.id})
 			}
@@ -641,6 +644,9 @@ func (t *Tree) commitRound(last bool) {
 			t.stacks = t.stacks[:w]
 		}
 	}
+	if t.inertMoved {
+		t.updateInert()
+	}
 	if t.pointersMoved {
 		t.updatePointerEvents()
 	}
@@ -872,7 +878,7 @@ func (t *Tree) commitRound(last bool) {
 		!t.view.unresolved && !t.view.resolveKids &&
 		!t.view.layoutDirty && len(t.boundaries) == 0 &&
 		!t.hoistedDirty && !t.followMoved && !t.stickyDirty &&
-		!t.focusMoved && !t.pointersMoved &&
+		!t.focusMoved && !t.inertMoved && !t.pointersMoved &&
 		!t.keysChanged && !t.historyAgain && !t.topBgDirty &&
 		!t.tooltipsDirty && len(t.dirtyTooltips) == 0 &&
 		!t.cull.dirty && len(t.cull.scrolled) == 0 && !t.cull.reflow &&
@@ -2025,7 +2031,7 @@ func (t *Tree) emitParts(n *node) bool {
 			t.topBgDirty = true
 		}
 	}
-	simpleProps := !t.checking && len(t.tooltips) == 0 &&
+	simpleProps := !t.checking && !n.inert && len(t.tooltips) == 0 &&
 		(n.nodeExtra == &zeroExtra || n.appearance == 0 && n.hoist == nil && n.input == nil && n.native == nil && n.responder == nil && n.tip == nil && n.labels == nil && n.tooltipDescription == "" && !n.yielded &&
 			(n.screen == nil || !n.screen.under && !n.screen.leaving)) &&
 		n.props.Appearance == 0 &&
@@ -2117,8 +2123,10 @@ func (t *Tree) emitParts(n *node) bool {
 	case n.input != nil:
 		in := n.input
 		in.config.Accessory, in.config.AccessoryID = t.accessoryFor(in.accessory), in.accessory
-		if first || !in.config.Equal(in.sent) {
-			c := in.config
+		cfg := in.config
+		cfg.Disabled = cfg.Disabled || n.inert
+		if first || !cfg.Equal(in.sent) {
+			c := cfg
 			in.sent = c
 			t.items = append(t.items, driver.MountItem{Kind: driver.ItemInput, ID: n.id, Payload: &c})
 		}

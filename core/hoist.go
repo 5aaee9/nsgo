@@ -1822,15 +1822,15 @@ func (t *Tree) shownIn(n *node) *node {
 }
 
 // listensForCancel reports whether overlay n hears back: it is shown, not
-// closing, and listens, and the focus is within its owner if Confine confined it.
+// closing nor inert, and listens, and the focus is within its owner if Confine confined it.
 func (t *Tree) listensForCancel(n *node) bool {
-	return !n.deleted && n.h.cancel != nil && !hiddenIn(n) && (n.hoist == nil || !n.hoist.closing) && t.focusWithin(confinement(n.owner))
+	return !n.deleted && n.h.cancel != nil && !hiddenIn(n) && (n.hoist == nil || !n.hoist.closing) && !t.inertInTree(n) && t.focusWithin(confinement(n.owner))
 }
 
-// pressOutside reports a press outside overlay n unless it is closing, the press goes on the double click that opened it, or the
+// pressOutside reports a press outside overlay n unless it is closing or inert, the press goes on the double click that opened it, or the
 // press landed on its anchor or on what takes presses in a non-closing overlay above it.
 func (t *Tree) pressOutside(n *node, at Point) {
-	if n.h.pressOutside == nil || hiddenIn(n) || n.hoist.closing || t.pressCarried(n) {
+	if n.h.pressOutside == nil || hiddenIn(n) || n.hoist.closing || t.inertInTree(n) || t.pressCarried(n) {
 		return
 	}
 	// Its anchor's whole box, what a press on it reaches.

@@ -1061,12 +1061,15 @@ func (t *Tree) backFrom(n *node) {
 	}
 }
 
-// innerStack returns the innermost stack under host, outside nested modals, that can pop: a confined owner's only while the focus is within it, as its OnBackPress handlers (Scope.Confine).
+// innerStack returns the innermost stack under host, outside nested modals and inert views, that can pop: a confined owner's only while the focus is within it, as its OnBackPress handlers (Scope.Confine).
 func (t *Tree) innerStack(host *node) *node {
+	if t.inertInTree(host) {
+		return nil
+	}
 	var found *node
 	var walk func(n *node)
 	walk = func(n *node) {
-		if n.deleted || (n != host && n.kind == driver.KindModal) || n.style.Display == DisplayNone {
+		if n.deleted || (n != host && n.kind == driver.KindModal) || n.ownInert || n.style.Display == DisplayNone {
 			return
 		}
 		if n.isStack && len(n.screens()) >= 2 && t.focusWithin(confinement(n.owner)) {

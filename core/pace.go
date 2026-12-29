@@ -820,7 +820,7 @@ func (t *Tree) makeNow(n *node) {
 	}
 }
 
-// makeCommanded drops commands whose targets left the tree, then makes the views the remaining commands name before a backend receives them.
+// makeCommanded drops commands whose targets left the tree and those that focus an inert view, then makes the views the remaining commands name before a backend receives them.
 func (t *Tree) makeCommanded() {
 	kept := t.commands[:0]
 	// Queued scrolls have already contributed to core's predicted offset. Cancel them in reverse order so no unsent offset or count survives.
@@ -839,6 +839,9 @@ func (t *Tree) makeCommanded() {
 		if it.ID != 0 {
 			n := t.nodes[it.ID]
 			if n == nil || n.deleted || t.detached(n) && (!n.created || commandNeedsPlacement(it.Kind)) {
+				continue
+			}
+			if (it.Kind == driver.ItemFocus || it.Kind == driver.ItemAccessibilityFocus) && t.inertInTree(n) {
 				continue
 			}
 			if it.Kind == driver.ItemFocus {

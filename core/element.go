@@ -279,7 +279,11 @@ type View struct {
 	Ref *Ref
 	// Disabled stops presses and is reported to assistive technology.
 	Disabled func() bool
-	Selected func() bool
+	// Inert keeps the view and what is inside it drawn while taking them out of pointer input, the keyboard focus, key and back handlers and assistive technology, as HTML's inert does: content leaving, or behind a sheet. The pointer goes through to what is behind, a focus inside is taken away, and nothing inside opts back in, but a Modal declared there is a scope of its own and stays active. It looks as it did: Disabled styles do not apply. A binding of Scope.OnKey or Scope.OnBackPress rests while all its owner shows is inert.
+	Inert bool
+	// InertFunc is Inert following what it reads.
+	InertFunc func() bool
+	Selected  func() bool
 	// MultiSelectable tells assistive technology that this grid, listbox or tree permits more than one selected item.
 	MultiSelectable bool
 	// SelectionItem says this view is an item in a selectable collection, independently of whether Selected is true.
@@ -1071,9 +1075,9 @@ func (r *Ref) TransitionTime() time.Duration {
 	return styleSettleTime(r.n.style)
 }
 
-// Focus moves keyboard focus to a text field, on macOS, Windows and Linux to the page of a web view, or, on desktops, the web, Android and iOS/tvOS, to an enabled pressable or Focusable view. Plain, hidden and NoFocus views and views below a modal do not take focus. Under a confined owner it does only as Scope.Confine allows. It does nothing in unplaced Holder content, with no focus deferred until it is placed again.
+// Focus moves keyboard focus to a text field, on macOS, Windows and Linux to the page of a web view, or, on desktops, the web, Android and iOS/tvOS, to an enabled pressable or Focusable view. Plain, hidden, NoFocus and Inert views and views below a modal do not take focus. Under a confined owner it does only as Scope.Confine allows. It does nothing in unplaced Holder content, with no focus deferred until it is placed again.
 func (r *Ref) Focus() {
-	if r.placed() && r.t.mayMoveFocus(r.n.owner) {
+	if r.placed() && !r.t.inertInTree(r.n) && r.t.mayMoveFocus(r.n.owner) {
 		r.t.focusNoReveal = r.n
 		r.t.command(driver.ItemFocus, r.n)
 	}
