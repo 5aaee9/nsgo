@@ -32,7 +32,7 @@ func (e EnvEdges) has(v EnvInset) bool {
 type envValues struct {
 	insets   Edges
 	keyboard Points // -1 before the first read
-	floor    Points
+	occupied Points
 }
 
 // envUses reports which of the environment's values s and its state
@@ -88,13 +88,15 @@ func (t *Tree) readEnv(cx *Scope, n *node, styles ...*Style) {
 		} else {
 			k = Untracked(cx, cx.Env().KeyboardHeight)
 		}
-		floor := Untracked(cx, cx.Env().KeyboardFloor)
-		if was := n.env.keyboard; was >= 0 && was != k && (keyboard || n.env.insets.Bottom != prevBottom) && max(k, floor) != max(was, n.env.floor) {
+		// Track floor-only changes too: the next keyboard event must compare
+		// against the occupancy immediately before it, even on EnvKeyboard alone.
+		occupied := max(k, cx.Env().KeyboardFloor())
+		if was := n.env.keyboard; was >= 0 && was != k && (keyboard || n.env.insets.Bottom != prevBottom) && occupied != n.env.occupied {
 			d := Untracked(cx, cx.Env().KeyboardDuration)
 			t.animateLayout(n, LayoutAnimation{Update: &LayoutTransition{Curve: LayoutKeyboard, Duration: d}})
 		}
 		n.env.keyboard = k
-		n.env.floor = floor
+		n.env.occupied = occupied
 	}
 }
 
