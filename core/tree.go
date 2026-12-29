@@ -5440,7 +5440,7 @@ func (t *Tree) dispatchContextMenu(n *node, ev driver.Event) {
 		if n.input == nil {
 			n, ev.Page, anchor = t.keyContextMenu(n, ev.Bounds)
 			ev.Point, ev.Index = n.surfacePoint(ev.Page), -1
-			if n.disabledInTree() {
+			if n.disabledInTree() || t.inertInTree(n) {
 				return
 			}
 		}
