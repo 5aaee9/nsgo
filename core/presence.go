@@ -52,30 +52,61 @@ type presenceBranch struct {
 	value   any
 	seq     int
 	run     uint64
-	exits   []func(done func())
-	returns []func()
+	exits   []*presenceExit
+	returns []*presenceReturn
 	left    int  // exits still playing
 	gone    bool // disposed
 }
 
+type presenceExit struct {
+	fn   func(done func())
+	done func() // non-nil while this exit is playing
+}
+
+type presenceReturn struct {
+	fn func()
+}
+
 // OnExit has exit play when the Presence branch cx is in leaves: exit
 // starts what the part does to leave, such as a Motion's exit, and calls
-// done once it ends, which it may do at once. The branch goes once every
-// exit registered in it has called done. Outside a Presence, exit never
-// runs and the part goes with its branch at once.
+// done once it ends, which it may do at once. Disposing the registering
+// scope drops its exit and finishes it if it is playing. Outside a Presence,
+// exit never runs and the part goes with its branch at once.
 func (cx *Scope) OnExit(exit func(done func())) {
+	if exit == nil {
+		return
+	}
 	if b := presenceKey.Use(cx); b != nil && !b.gone {
-		b.exits = append(b.exits, exit)
+		entry := &presenceExit{fn: exit}
+		b.exits = append(b.exits, entry)
+		cx.current().addCleanup(func() {
+			entry.fn = nil
+			if i := slices.Index(b.exits, entry); i >= 0 {
+				b.exits = slices.Delete(b.exits, i, i+1)
+			}
+			// The owner reports Disposed only after its children's cleanups.
+			if entry.done != nil && !b.scope.closing() {
+				entry.done()
+			}
+		})
 	}
 }
 
-// OnReturn runs fn when a Reversible Presence brings the branch cx is in back.
+// OnReturn runs fn when a Reversible Presence brings the branch cx is in
+// back, until the registering scope is disposed.
 func (cx *Scope) OnReturn(fn func()) {
 	if fn == nil {
 		return
 	}
 	if b := presenceKey.Use(cx); b != nil && !b.gone {
-		b.returns = append(b.returns, fn)
+		entry := &presenceReturn{fn: fn}
+		b.returns = append(b.returns, entry)
+		cx.current().addCleanup(func() {
+			entry.fn = nil
+			if i := slices.Index(b.returns, entry); i >= 0 {
+				b.returns = slices.Delete(b.returns, i, i+1)
+			}
+		})
 	}
 }
 
@@ -172,10 +203,15 @@ func mountPresence(t *Tree, region *node, owner *Scope, key func() any, content 
 			// Invalidate the leaving round's done callbacks before starting return callbacks.
 			b.run++
 			b.left = 0
+			for _, exit := range b.exits {
+				exit.done = nil
+			}
 			cur, waiting = b, false
 			b.present.Set(true)
-			for _, fn := range slices.Clone(b.returns) {
-				t.within(b.scope, fn)
+			for _, entry := range slices.Clone(b.returns) {
+				if entry.fn != nil {
+					t.within(b.scope, entry.fn)
+				}
 			}
 			return true
 		}
@@ -183,13 +219,15 @@ func mountPresence(t *Tree, region *node, owner *Scope, key func() any, content 
 	}
 	var remove func(b *presenceBranch)
 	remove = func(b *presenceBranch) {
-		if b.gone {
+		if b.gone || owner.Disposed() {
 			return
 		}
 		b.gone = true
+		b.exits = nil
+		b.returns = nil
 		for i, l := range leaving {
 			if l == b {
-				leaving = append(leaving[:i], leaving[i+1:]...)
+				leaving = slices.Delete(leaving, i, i+1)
 				break
 			}
 		}
@@ -215,7 +253,7 @@ func mountPresence(t *Tree, region *node, owner *Scope, key func() any, content 
 		b.present.Set(false)
 		b.run++
 		run := b.run
-		var exits []func(done func())
+		var exits []*presenceExit
 		if reversible {
 			exits = slices.Clone(b.exits)
 		} else {
@@ -223,19 +261,22 @@ func mountPresence(t *Tree, region *node, owner *Scope, key func() any, content 
 			b.exits = nil
 		}
 		b.left = len(exits)
+		// An exit can dispose another part before its turn to run.
 		for _, exit := range exits {
-			called := false
-			t.within(b.scope, func() {
-				exit(func() {
-					if called || b.gone || b.run != run {
-						return
-					}
-					called = true
-					if b.left--; b.left == 0 {
-						remove(b)
-					}
-				})
-			})
+			exit.done = func() {
+				if exit.done == nil || b.gone || b.run != run {
+					return
+				}
+				exit.done = nil
+				if b.left--; b.left == 0 {
+					remove(b)
+				}
+			}
+		}
+		for _, exit := range exits {
+			if exit.fn != nil {
+				t.within(b.scope, func() { exit.fn(exit.done) })
+			}
 		}
 	}
 	first := true

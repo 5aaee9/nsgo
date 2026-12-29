@@ -103,6 +103,121 @@ func TestPresenceWaitsForTheLeavingBranch(t *testing.T) {
 	}
 }
 
+func TestPresenceDropsUnmountedChildCallbacks(t *testing.T) {
+	var open, mounted *Signal[bool]
+	var returned bool
+	h := newHost(t, Size{Width: 100, Height: 200}, func(cx *Scope) Node {
+		open = NewSignal(cx, true)
+		mounted = NewSignal(cx, true)
+		return View{Children: []Node{Presence{When: open.Get, Reversible: true,
+			Then: func(cx *Scope) Node {
+				cx.OnExit(func(func()) {}) // Keep the branch available for reversal.
+				cx.OnReturn(func() { returned = true })
+				return Dynamic(func(*Scope) Node {
+					if !mounted.Get() {
+						return nil
+					}
+					cx.OnExit(func(func()) { t.Error("unmounted child ran its exit") })
+					cx.OnReturn(func() { t.Error("unmounted child ran its return") })
+					return Text{TestID: "child", Content: "child"}
+				})
+			},
+		}}}
+	})
+	h.commit()
+	if !h.has("child") {
+		t.Fatal("child did not mount")
+	}
+	mounted.Set(false)
+	h.commit()
+	if h.has("child") {
+		t.Fatal("child stayed mounted")
+	}
+	open.Set(false)
+	h.commit()
+	open.Set(true)
+	h.commit()
+	if !returned {
+		t.Fatal("the surviving branch did not return")
+	}
+}
+
+func TestPresenceFinishesExitWhenChildUnmounts(t *testing.T) {
+	var open, mounted *Signal[bool]
+	var done func()
+	builds := 0
+	h := newHost(t, Size{Width: 100, Height: 200}, func(cx *Scope) Node {
+		open = NewSignal(cx, true)
+		mounted = NewSignal(cx, true)
+		return View{Children: []Node{Presence{When: open.Get, Wait: true,
+			Then: func(cx *Scope) Node {
+				return Show{When: mounted.Get, Then: func(cx *Scope) Node {
+					cx.OnExit(func(finish func()) { done = finish })
+					return Text{TestID: "child", Content: "child"}
+				}}
+			},
+			Else: func(cx *Scope) Node {
+				builds++
+				return Text{TestID: "next", Content: "next"}
+			},
+		}}}
+	})
+	h.commit()
+	open.Set(false)
+	h.commit()
+	if done == nil || !h.has("child") || builds != 0 {
+		t.Fatal("the next branch did not wait for the child's exit")
+	}
+	mounted.Set(false)
+	h.commit()
+	if h.has("child") || !h.has("next") {
+		t.Fatal("unmounting the exiting child did not release the waiting branch")
+	}
+	done()
+	h.commit()
+	if builds != 1 || !h.has("next") {
+		t.Fatalf("after late done: builds=%d, next=%v", builds, h.has("next"))
+	}
+}
+
+func TestPresenceIgnoresLateDoneAfterOwnerDisposal(t *testing.T) {
+	var mounted, open *Signal[bool]
+	var done func()
+	builds := 0
+	h := newHost(t, Size{Width: 100, Height: 200}, func(cx *Scope) Node {
+		mounted = NewSignal(cx, true)
+		open = NewSignal(cx, true)
+		return View{Children: []Node{Show{When: mounted.Get, Then: func(cx *Scope) Node {
+			return Presence{When: open.Get, Wait: true,
+				Then: func(cx *Scope) Node {
+					cx.OnExit(func(finish func()) { done = finish })
+					return Text{TestID: "item", Content: "item"}
+				},
+				Else: func(cx *Scope) Node {
+					builds++
+					return Text{Content: "next"}
+				},
+			}
+		}}}}
+	})
+	h.commit()
+	open.Set(false)
+	h.commit()
+	if done == nil || !h.has("item") || builds != 0 {
+		t.Fatal("the branch was not waiting for its exit")
+	}
+	mounted.Set(false)
+	h.commit()
+	if h.has("item") || builds != 0 {
+		t.Fatal("disposing the owner should drop both branches")
+	}
+	done()
+	h.commit()
+	if builds != 0 {
+		t.Fatalf("late done built the waiting branch %d times", builds)
+	}
+}
+
 func TestPresenceOfSwitchesKeys(t *testing.T) {
 	var selected *Signal[string]
 	var owner *Scope
