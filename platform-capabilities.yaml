@@ -275,6 +275,7 @@ domains:
       - ItemHotKeys
       - ItemCursorPoint
       - ItemPointerLock
+      - ItemMouseAsTouch
       - ItemWatchPointer
       - ItemStartDrag
       - ItemCancelDrag

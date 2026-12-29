@@ -787,6 +787,25 @@ features:
       - docs/architecture/support-tiers.md
     notes: Android-specific platform controls (battery optimization exemption status, App Standby Bucket queries, and OEM auto-start / app settings navigation).
 
+  nfc:
+    tier: experimental
+    blocks_release: false
+    owner: platform-experimental
+    module_boundary: extraction-candidate
+    packages:
+      - nfc
+    ci_workflows:
+      - .github/workflows/check.yml
+      - .github/workflows/test.yml
+    ci_gate: Cross-vetted across all targets and verified via pure-Go unit tests and Android wire/Java checks.
+    test_gate: Unit tests in nfc and Android protocol/Java verification; unsupported platforms return ErrUnsupported.
+    perf_gate: No release-blocking performance budget.
+    compat_gate: "nfc is experimental in api-stability.yaml (Experimental: doc marker) while mobile NFC ISO-DEP and Android HCE APIs settle."
+    docs:
+      - ARCHITECTURE.md
+      - docs/architecture/support-tiers.md
+    notes: NFC ISO-DEP reader and Android Host Card Emulation support.
+
   miniprogram_host_apis:
     tier: experimental
     blocks_release: false

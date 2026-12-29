@@ -227,6 +227,7 @@ Tree.makeCommanded Tree.commands
 Tree.makeCommanded Tree.coveredPage
 Tree.makeCommanded Tree.focus
 Tree.makeCommanded Tree.focusUnderModal
+Tree.makeCommanded Tree.inertInTree
 Tree.makeCommanded Tree.nodes
 Tree.makeCommanded Tree.remounting
 Tree.makeCommanded deferOverlayFocus
@@ -291,6 +292,7 @@ Tree.resetPace Tree.views
 Tree.resetPace Tree.waiting
 Tree.resetReleased Tree
 Tree.resetReleased Tree.forgetNativeParts
+Tree.resetReleased Tree.stickyDirty
 Tree.resetReleased flagSentVSOwned
 Tree.resetReleased node
 Tree.resetReleased node.childrenDirty
@@ -330,6 +332,7 @@ Tree.syncCulled node.cullStamp
 Tree.syncCulled node.deleted
 Tree.syncCulled node.hidden
 Tree.syncCulled node.nativeParent
+Tree.syncCulled nodeExtra.list
 Tree.syncCulled nodeExtra.scroll
 Tree.syncCulled scrollNode.config
 Tree.syncPaced Tree
@@ -790,6 +793,7 @@ Holder.show node.deleted
 Holder.show node.ownExtra
 Holder.show node.parent
 Holder.show nodeExtra.held
+Holder.unplace Tree.placedCount
 Holder.unplace node
 Holder.unplace node.parent
 NewHolder Node
@@ -1024,6 +1028,7 @@ hoistNode.beyondProps hoistNode
 hoistNode.beyondProps hoistNode.beyond
 holderPlace.Render Node
 holderPlace.mount Tree
+holderPlace.mount Tree.placedCount
 holderPlace.mount node
 holderPlace.mount node.ownExtra
 holderPlace.mount nodeExtra.place
@@ -1890,6 +1895,7 @@ Tree.relayoutAll Tree.view
 Tree.relayoutAll node.lstyle
 Tree.relayoutBoundaries Tree
 Tree.relayoutBoundaries Tree.boundaries
+Tree.relayoutBoundaries Tree.cullScrolled
 Tree.relayoutBoundaries Tree.ratio
 Tree.relayoutBoundaries node
 Tree.relayoutBoundaries node.deleted
@@ -1897,6 +1903,7 @@ Tree.relayoutBoundaries node.layoutDirty
 Tree.relayoutBoundaries node.nativeParent
 Tree.relayoutBoundaries node.parent
 Tree.relayoutBoundaries node.queued
+Tree.relayoutBoundaries nodeExtra.list
 Tree.requestDevGeometry Tree
 Tree.requestDevGeometry Tree.changed
 Tree.requestDevGeometry Tree.devNative

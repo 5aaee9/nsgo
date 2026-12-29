@@ -18,7 +18,7 @@ func allowedPublicDriverType(name string) bool {
 		"Caret", "Channel", "CheckedState", "ClipboardImage", "ClipboardItem", "ClipboardRepresentation", "CodeKind",
 		"ColorMatrix", "ColorScheme", "ColorStop",
 		"CompositeOp", "CompositionClause", "CompositionUnderline", "CompressedFormat", "CompressedImage", "CompressedLevel", "Corners", "Cursor", "Curve",
-		"CameraDevice", "CameraPreviewError", "CustomCursor", "DecayConfig", "Directory", "DisplayInfo",
+		"CameraDevice", "CameraPreviewError", "CustomCursor", "DecayConfig", "Directory", "DisplayInfo", "DMABufFrame", "DMABufFramePlane",
 		"DrawArg", "DrawKind", "DrawOp", "DrawSlot", "DynamicColors", "OffscreenCanvas", "CanvasVertex", "WebSchemeRequest", "WebSchemeResponse", "SharedItem", "DiskSpace", "RuntimeInfo", "FontRuntime", "ImageDecoder", "VideoHeaders", "GPUDeviceLostReason", "WebWindowRequest", "SelectedRange", "WebSchemeHandler", "NowPlaying", "MediaCommand", "MediaCommandKind",
 		"Drawing", "EaseMode", "Easing", "EasingKind",
 		"EdgeColors", "EdgeEffect", "Edges", "EditAction", "Effects",
@@ -41,7 +41,7 @@ func allowedPublicDriverType(name string) bool {
 		"StepSample", "ActivityKinds", "ActivityConfidence", "ActivitySample",
 		"PressureSample", "GeofenceRegion", "GeofenceState", "GeofenceOptions", "GeofenceSample", "BackgroundMotionOptions",
 		"NativeComponent", "NativeComponents", "NativeContext", "NativeFactory", "NativeFocusDirection", "NativeFocuser", "NativeHandle", "NativeHandleKind", "Network",
-		"NodeID", "OS", "OSVersion", "ObjectPosition",
+		"NodeID", "NotificationChannel", "NotificationConversation", "NotificationMessage", "OS", "OSVersion", "ObjectPosition",
 		"Obstruction", "OfferPaymentMode", "OfferType", "Opacity", "Orientation", "Outline",
 		"Paint", "PaintStyle", "PanActivation", "PasteBehavior",
 		"PasteEvent", "PastedFile", "Path", "PathSegment", "PathSegmentKind", "PeriodUnit",
@@ -61,12 +61,12 @@ func allowedPublicDriverType(name string) bool {
 		"TextShadow", "TextSpan", "TextStyle", "ThermalState", "TimingConfig",
 		"TitleBarStyle", "Touch", "Transaction", "TransactionOffer", "Transform",
 		"Transition", "TransitionProperty", "VerticalAlign", "VerticalBarEdge",
-		"ViewPaint", "ViewPaintKind", "Voice", "WebCookie",
+		"VideoCodec", "ViewPaint", "ViewPaintKind", "Voice", "WebCookie",
 		"WebCookieFilter", "WebDownload", "WebDownloadRequest", "WebDownloadState", "WebFind", "WebFindResult", "WebInput",
 		"WebInputFeatures", "WebInputKind", "WebMedia", "WebNavigation", "WebProxy", "WebSameSite", "WebSnapshot", "WebSubresources",
 		"WebSource", "WebViewCapabilities", "WheelActivation", "WheelSource", "WindowCapabilities", "WindowConstraints", "WindowControls", "WindowControlsStyle",
 		"WindowDrag", "WindowFrame", "WindowLevel", "WindowMaterial",
-		"WindowPlacement", "WindowPointerEvents", "WindowWorkspaces":
+		"WindowPlacement", "WindowPointerEvents", "WindowWorkspaces", "YUVMatrix":
 		return true
 	// Protocol types still exported by the existing API. Move callers
 	// to app-facing types as these entries are removed (#181).
