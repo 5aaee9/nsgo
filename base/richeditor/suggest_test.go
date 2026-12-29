@@ -63,8 +63,9 @@ func TestViewSuggestCycleAndAsyncItems(t *testing.T) {
 			richeditor.View{Editor: s, Ref: &ref, Suggest: &richeditor.SuggestBinding{Suggest: suggest, Keys: []string{"mention"}}},
 			base.SuggestList{Suggest: suggest, TestID: "people", TabBehavior: base.SuggestTabCycle,
 				PopupStyle: core.Style{Width: core.Pt(200)}, ItemStyle: core.Style{Height: core.Pt(25)},
-				ItemKey: func(item base.SuggestItem) string { return item.ID },
-				ItemsFunc: func(string) []base.SuggestItem {
+				ItemKey:    func(item base.SuggestItem) string { return item.ID },
+				TrackItems: true,
+				Items: func(string) []base.SuggestItem {
 					alice := base.SuggestItem{ID: "a", Label: "alice"}
 					bob := base.SuggestItem{ID: "b", Label: "bob"}
 					if reordered.Get() {
@@ -150,7 +151,7 @@ func TestViewSuggestDismissAndSwap(t *testing.T) {
 			richeditor.View{EditorFunc: current.Get, Suggest: &richeditor.SuggestBinding{Suggest: suggest, Keys: []string{"tag", "mention"}}},
 			base.SuggestList{Suggest: suggest, TestID: "popup", PopupStyle: core.Style{Width: core.Pt(150)},
 				Items: func(string) []base.SuggestItem { return []base.SuggestItem{{Label: "alice"}} }})
-	}, phone(core.OSAndroid))
+	}, phone(t, core.OSAndroid))
 	app.Focus("role:textbox")
 	if !app.Exists("id:popup") || suggest.Trigger() != "@" || suggest.Query() != "a" {
 		t.Fatalf("nearest trigger: %q %q", suggest.Trigger(), suggest.Query())

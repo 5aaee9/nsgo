@@ -34,10 +34,10 @@ const (
 // SuggestList shows the rows Items returns for a core.Suggest's query in an overlay at the caret, beside the field the Suggest follows, while the query is open and has rows, on the list Select and Combobox open. While it shows and no input method composes in the field, Up and Down move the highlight over the enabled rows and around the ends, Page Up and Page Down by a page, stopping at the ends, Return and (by default) Tab accept the highlighted row and Escape closes the query; the field keeps its own keys otherwise. A press accepts a row, on a desktop as the button goes down. The rows take no focus and a tap on them keeps the software keyboard up, so the field keeps the focus, and a highlight the keys move is announced while a screen reader runs. Give the field the combobox role, with Expanded following OnOpen and OnClose. It has no look.
 type SuggestList struct {
 	Suggest *core.Suggest
-	// Items returns the rows for a query. It runs untracked on the engine goroutine, once per query and trigger while the query is open; an app may memoize it, and reads which trigger opened the query with Suggest.Trigger.
+	// Items returns the rows for a query. By default it runs untracked on the engine goroutine, once per query and trigger while the query is open; an app may memoize it, and reads which trigger opened the query with Suggest.Trigger.
 	Items func(query string) []SuggestItem
-	// ItemsFunc replaces Items and tracks its reads, such as asynchronous results.
-	ItemsFunc func(query string) []SuggestItem
+	// TrackItems tracks reactive reads inside Items, such as asynchronous results.
+	TrackItems bool
 	// ItemKey gives each row a stable identity across updates to one query.
 	ItemKey func(SuggestItem) string
 	// SuggestTabCycle moves the highlight on Tab and Shift+Tab. Enter accepts
@@ -95,13 +95,13 @@ func (l SuggestList) Render(cx *core.Scope) core.Node {
 		return core.Group{}
 	}
 	rows := core.NewMemoFunc(cx, func() []SuggestItem {
-		if !s.Open() || l.Items == nil && l.ItemsFunc == nil {
+		if !s.Open() || l.Items == nil {
 			return nil
 		}
 		s.Trigger()
 		q := s.Query()
-		if l.ItemsFunc != nil {
-			return l.ItemsFunc(q)
+		if l.TrackItems {
+			return l.Items(q)
 		}
 		return core.Untracked(cx, func() []SuggestItem { return l.Items(q) })
 	}, nil)
