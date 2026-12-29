@@ -69,15 +69,33 @@ func (t *Tree) containerWidth(n *node, name string) (Points, bool) {
 	return 0, false
 }
 
-// beginContainers starts a commit: each container has been resolved at
-// its width alone.
+// begin starts a commit with just the size the readers already saw.
+func (c *classContainer) begin() {
+	c.seen = c.seen[:0]
+	if c.known {
+		c.seen = append(c.seen, c.width)
+	}
+}
+
+// settle reports whether readers should resolve again at the size just laid out.
+func (c *classContainer) settle(w Points) bool {
+	if c.known && c.width == w || c.isStuck && c.stuck == w {
+		return false
+	}
+	if slices.Contains(c.seen, w) {
+		c.stuck, c.isStuck = w, true
+		return false
+	}
+	c.seen = append(c.seen, w)
+	c.width, c.known, c.isStuck = w, true, false
+	return true
+}
+
 func (t *Tree) beginContainers() {
 	for _, c := range t.containers {
-		c.seen = c.seen[:0]
-		if c.known {
-			c.seen = append(c.seen, c.width)
-		}
+		c.begin()
 	}
+	t.beginLayoutBuilders()
 }
 
 // updateContainerReaders resolves the queued readers' classes for the
@@ -128,19 +146,7 @@ func (t *Tree) syncContainers() bool {
 			continue
 		}
 		w := n.layoutContentBox().Size.Width
-		if math.IsNaN(float64(w)) {
-			continue
-		}
-		if c.known && c.width == w || c.isStuck && c.stuck == w {
-			continue
-		}
-		if slices.Contains(c.seen, w) {
-			c.stuck, c.isStuck = w, true
-			continue
-		}
-		c.seen = append(c.seen, w)
-		c.width, c.known, c.isStuck = w, true, false
-		if t.restyleContainerReaders(n) {
+		if !math.IsNaN(float64(w)) && c.settle(w) && t.restyleContainerReaders(n) {
 			any = true
 		}
 	}
@@ -165,17 +171,30 @@ func (t *Tree) restyleContainerReaders(p *node) bool {
 	return changed
 }
 
-// layoutContainers lays the tree out again while containers' widths
-// change what their readers' classes resolve to.
+// layoutContainers lays the tree out again while container sizes change
+// their readers' styles or content.
 func (t *Tree) layoutContainers(lang string) {
-	for range maxContainerPasses {
-		if len(t.containers) == 0 || !t.syncContainers() {
+	for pass := range maxContainerPasses {
+		restyled := len(t.containers) > 0 && t.syncContainers()
+		builders := len(t.layoutBuilders)
+		built := builders > 0 && t.syncLayoutBuilders()
+		if !restyled && !built {
 			return
 		}
 		t.updatePeerStyles()
 		t.updateClassKids()
 		t.updateContainerReaders()
 		t.resolve(t.view, textFields{Language: lang}, false)
+		if built && t.updateLabels() {
+			t.tooltipsDirty = true
+			t.resolve(t.view, textFields{Language: lang}, false)
+		}
+		t.flushPrepareQueue()
 		t.timeLayout()
+		if pass == maxContainerPasses-1 && len(t.layoutBuilders) > builders {
+			// A newly nested builder has its first size but hasn't built yet.
+			// Otherwise commitRound can drop the next round after emitting it.
+			t.markAll()
+		}
 	}
 }

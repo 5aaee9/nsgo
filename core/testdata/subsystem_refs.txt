@@ -1521,6 +1521,7 @@ Tree.auditLayerIn View.Style
 Tree.auditLayerIn View.TestID
 Tree.auditLayerIn node
 Tree.beginContainers Tree
+Tree.beginContainers Tree.beginLayoutBuilders
 Tree.beginContainers Tree.containers
 Tree.bindClasses Tree
 Tree.bindClasses Tree.restyle
@@ -1728,8 +1729,14 @@ Tree.layout navHooks.layoutHeaderViews
 Tree.layout node.layoutDirty
 Tree.layoutContainers Tree
 Tree.layoutContainers Tree.containers
+Tree.layoutContainers Tree.flushPrepareQueue
+Tree.layoutContainers Tree.layoutBuilders
+Tree.layoutContainers Tree.markAll
 Tree.layoutContainers Tree.resolve
+Tree.layoutContainers Tree.syncLayoutBuilders
 Tree.layoutContainers Tree.timeLayout
+Tree.layoutContainers Tree.tooltipsDirty
+Tree.layoutContainers Tree.updateLabels
 Tree.layoutContainers Tree.view
 Tree.layoutOrigin Tree
 Tree.layoutOrigin node

@@ -159,6 +159,7 @@ type Tree struct {
 	layoutCalls       []layoutCall  // what Ref.AnimateLayout asked of the next commit
 	reframed          []reframed    // the views whose frames this commit changed
 	leaving           []leavingView // the tops of the subtrees this commit deleted
+	layoutBuilders    []*node
 	layoutEnds        map[uint64]func() bool
 	layoutEndSeq      uint64
 	fontScale         float32
@@ -522,6 +523,7 @@ type nodeExtra struct {
 	yields, yielded bool
 	// ownInert is View.Inert or what InertFunc returned last; node.inert is what it comes to with the views around it.
 	ownInert bool
+	builder  *layoutBuilderNode
 
 	labels *labelRelations
 	// viewMenu is the system's menu a tap on the view opens (IOSViewProps.Menu);
