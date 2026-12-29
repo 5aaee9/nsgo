@@ -1500,6 +1500,9 @@ type Overlay struct {
 	// the bounds it returns in the surface, again when they change: an
 	// input's caret (CaretEvent.Page), or a point.
 	AnchorBounds func() Bounds
+	// ClampRef also keeps an anchored overlay within this view's horizontal
+	// bounds where it fits. Its vertical placement still uses the host.
+	ClampRef *Ref
 	// Centered centers an overlay with no anchor in its host along each
 	// axis its insets leave open, as a dialog that leaves the page usable.
 	Centered  bool

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -352,6 +353,88 @@ func CharacterCount(o CharacterCountOptions) Extension {
 }
 
 func mustDelete(s *State) *Node { return s.Tr().DeleteSelection().Doc }
+
+// SuggestBinding shares document matches with a core.Suggest. Keys lists
+// Suggestion plugin keys, all of them in plugin order when empty. The
+// nearest trigger wins, with Keys breaking ties. SuggestOptions.OnAccept
+// receives document positions and may run a command such as InsertMention.
+// Views sharing a Suggest take it over as they get the focus.
+type SuggestBinding struct {
+	Suggest *core.Suggest
+	Keys    []string
+}
+
+// suggestOwners holds the *rv each bound *core.Suggest follows, so a view
+// sharing one never clears what another reported.
+var suggestOwners sync.Map
+
+func (v *rv) bindSuggest(binding *SuggestBinding) {
+	s := binding.Suggest
+	ref := Ref{v: v}
+	var session *Session
+	var keys []string
+	s.OnDismiss(v.cx, func() {
+		// Dismiss overlapping matches too, so an older trigger cannot
+		// immediately reopen the popup on Escape or Back.
+		for _, key := range keys {
+			session.Run(ExitSuggestion(key))
+		}
+	})
+	v.cx.Cleanup(func() {
+		if suggestOwners.CompareAndDelete(s, v) {
+			s.SetFocused(false)
+			s.Reset()
+		}
+	})
+	v.cx.Effect(func() {
+		v.rev.Get()
+		st := v.s.State()
+		focused := v.focused.Get() && v.s.Editable()
+		composing := v.composing.Get() != ""
+		swapped := session != v.s
+		if swapped {
+			session, keys = v.s, binding.Keys
+			if len(keys) == 0 {
+				for _, plugin := range st.Plugins {
+					if SuggestionStateOf(st, plugin.Key) != nil {
+						keys = append(keys, plugin.Key)
+					}
+				}
+			}
+		}
+		owner, owned := suggestOwners.Load(s)
+		taken := owner != any(v) && (focused || !owned)
+		if taken {
+			suggestOwners.Store(s, v)
+		} else if owner != any(v) {
+			return
+		}
+		var best *SuggestionState
+		for _, key := range keys {
+			match := SuggestionStateOf(st, key)
+			if match != nil && match.Active && (best == nil || match.From > best.From) {
+				best = match
+			}
+		}
+		var anchor core.Bounds
+		if focused && best != nil {
+			anchor = ref.PageBounds(best.From)
+		}
+		v.cx.Untrack(func() {
+			if swapped || taken {
+				s.Reset()
+			}
+			s.SetFocused(focused)
+			s.SetComposing(focused && composing)
+			if best == nil {
+				s.ClearMatch()
+			} else if focused {
+				s.SetAnchor(anchor)
+				s.SetMatch(strings.TrimSuffix(best.Text, best.Query), best.Query, best.From, best.To)
+			}
+		})
+	})
+}
 
 // SuggestionOptions tune a Suggestion.
 type SuggestionOptions struct {

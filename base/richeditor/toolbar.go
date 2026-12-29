@@ -85,26 +85,26 @@ func (b ToolbarButton) Render(cx *core.Scope) core.Node {
 }
 
 func (b ToolbarButton) props(cx *core.Scope) ToolbarButtonProps {
-	followed := sessionKey.Use(cx)
-	if followed == nil {
+	session := sessionKey.Use(cx)
+	if session == nil {
 		return ToolbarButtonProps{Disabled: func() bool { return true }, OnPress: func() {}}
 	}
-	s := followed.session
-	command := func() Command {
+	command := func(s *Session) Command {
 		if b.Run != nil {
 			return b.Run
 		}
 		return s.Command(b.Command, b.Args)
 	}
 	can := core.NewMemo(cx, func() bool {
-		followed.rev.Get()
-		c := command()
+		s := session()
+		c := command(s)
 		return s.Editable() && c != nil && s.Can(c)
 	})
 	p := ToolbarButtonProps{
 		Disabled: func() bool { return !can.Get() || b.Disabled != nil && b.Disabled() },
 		OnPress: func() {
-			if c := command(); c != nil {
+			s := session()
+			if c := command(s); c != nil {
 				s.Run(c)
 			}
 			s.Focus()
@@ -116,25 +116,19 @@ func (b ToolbarButton) props(cx *core.Scope) ToolbarButtonProps {
 	}
 	if active != nil {
 		p.Active = core.NewMemo(cx, func() bool {
-			followed.rev.Get()
-			return active(s)
+			return active(session())
 		}).Get
 	}
 	return p
 }
 
-// followedSession is the session the toolbar buttons under a scope follow,
-// rev counting its changes.
-type followedSession struct {
-	session *Session
-	rev     *core.Signal[int]
-}
-
-var sessionKey = core.NewKey[*followedSession]("richeditor.session", nil)
+// The getter tracks the view's current session and its changes, even
+// when a bubble menu stays mounted across an EditorFunc swap.
+var sessionKey = core.NewKey[func() *Session]("richeditor.session", nil)
 
 // followSession makes s the session of the toolbar buttons under cx.
 func followSession(cx *core.Scope, s *Session) {
 	rev := core.NewSignal(cx, 0)
 	cx.Cleanup(s.Subscribe(func(*State, []*Transaction) { rev.Update(func(n int) int { return n + 1 }) }))
-	sessionKey.Provide(cx, &followedSession{session: s, rev: rev})
+	sessionKey.Provide(cx, func() *Session { rev.Get(); return s })
 }

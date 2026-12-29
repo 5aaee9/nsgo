@@ -48,7 +48,10 @@ func (v *rv) sinkView() core.Node {
 		ReadonlyFunc: func() bool { v.rev.Get(); return !v.s.Editable() },
 		OnPaste:      v.pasted, OnEditAction: v.editAction, OnEditMenuAction: v.editMenuAction, OnTextCommand: v.textCommand, OnChange: v.sinkChanged,
 		OnSubmit: func(string) {
-			v.s.HandleKey("Enter")
+			if v.p.Suggest != nil && v.p.Suggest.Suggest != nil && v.composing.GetUntracked() != "" {
+				return
+			}
+			v.handleKey("enter", "Enter")
 		},
 		// A Backspace at the sink's start deletes nothing there: the
 		// document takes it, joining or lifting the block.
@@ -112,6 +115,28 @@ func (v *rv) sinkView() core.Node {
 				Overflow:      core.Hidden,
 				Color:         clear, Background: clear, SelectionColor: clear, CaretColor: caret, Padding: core.Edges{}, BorderWidth: 0}
 		}}
+	if binding := v.p.Suggest; binding != nil && binding.Suggest != nil {
+		field.ActiveDescendantFunc = binding.Suggest.ActiveDescendant
+		field.ControlsFunc = binding.Suggest.Controls
+		field.OnTextCommand = func(command string) {
+			var key string
+			switch command {
+			case "moveUp:":
+				key = "up"
+			case "moveDown:":
+				key = "down"
+			case "pageUp:", "scrollPageUp:":
+				key = "pageup"
+			case "pageDown:", "scrollPageDown:":
+				key = "pagedown"
+			case "insertNewlineIgnoringFieldEditor:", "insertLineBreak:":
+				key = "shift+enter"
+			}
+			if key == "" || !binding.Suggest.HandleKey(key) {
+				v.textCommand(command)
+			}
+		}
+	}
 	if v.access != nil {
 		field.AccessibilityDocument = v.accessibleDocument
 		if field.Label == "" {
@@ -603,13 +628,21 @@ func (v *rv) clearSink() {
 // keyChars are what the modifiers combine with.
 const keyChars = "abcdefghijklmnopqrstuvwxyz0123456789,./;'[]\\-=`"
 
-// keys binds, while it has the keyboard, every key a keymap could use, each
-// offered to the session first.
+// A list may have bound its shortcuts before this view took focus. The
+// focused editor still offers it the key first, including a software Return.
+func (v *rv) handleKey(key, name string) bool {
+	if binding := v.p.Suggest; binding != nil && binding.Suggest.HandleKey(key) {
+		return true
+	}
+	return v.s.HandleKey(name)
+}
+
+// keys binds, while it has the keyboard, every key a keymap could use.
 func (v *rv) keys(cx *core.Scope) {
 	apple := core.Untracked(cx, cx.Env().AppleKeys)
 	bind := func(key, name string, def func()) {
 		cx.OnKeyWith(key, core.KeyOptions{When: core.KeyAlways, Repeat: true}, func() {
-			if !v.s.HandleKey(name) && def != nil {
+			if !v.handleKey(key, name) && def != nil {
 				def()
 			}
 		})
@@ -710,7 +743,7 @@ func (v *rv) escapeKey() core.Node {
 			if v.blockDrag.GetUntracked() != nil {
 				v.cancelDrag()
 			} else {
-				v.s.HandleKey("Escape")
+				v.handleKey("escape", "Escape")
 			}
 		})
 		return core.Group{}

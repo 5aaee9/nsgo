@@ -110,6 +110,8 @@ type View struct {
 	Editor     *Session
 	EditorFunc func() *Session
 	Markdown   string
+	// Suggest connects suggestion plugins to a list beside this view.
+	Suggest *SuggestBinding
 	// Placeholder shows while the document is empty. PlaceholderFunc, when
 	// set, supplies it reactively in place of Placeholder.
 	Placeholder     string
@@ -125,6 +127,8 @@ type View struct {
 	// its gap.
 	BubbleMenuPlacement core.Placement
 	BubbleMenuOffset    core.Points
+	// BubbleMenuClampRef keeps the menu within the referenced view horizontally.
+	BubbleMenuClampRef *core.Ref
 	// LinkHint, when set, draws the hint of where a link goes that shows
 	// above the link mark's text while the pointer rests on it, on
 	// desktops, until it leaves, presses or scrolls. None shows for a link
@@ -166,6 +170,9 @@ type View struct {
 	// the Content part's padding, after a layout that changed it. It does not
 	// follow the editor's own height.
 	OnContentSizeChange func(core.Size)
+	// OnContentLayout confirms the active document's settled layout on
+	// mount, edits and session swaps, even at the same size, and on resizes.
+	OnContentLayout func(ContentLayout)
 	// ScrollMargin keeps a revealed selection or position this far clear
 	// of the viewport's edges, such as below a header floating over the
 	// editor, as ProseMirror's scrollMargin; it never moves the content.
@@ -208,6 +215,15 @@ type View struct {
 	Ref      *Ref
 }
 
+// ContentLayout is the laid-out document without Content padding.
+// Revision is the session's State.Revision. Generation increases within
+// this view for each new document or session, even if revisions coincide.
+type ContentLayout struct {
+	Size       core.Size
+	Revision   int
+	Generation uint64
+}
+
 // Ref is a View's methods.
 type Ref struct{ v *rv }
 
@@ -219,6 +235,22 @@ func (r *Ref) Session() *Session {
 	return r.v.s
 }
 
+// Revision tracks the active session's state and EditorFunc swaps.
+func (r *Ref) Revision() int {
+	if r == nil || r.v == nil {
+		return 0
+	}
+	r.v.rev.Get()
+	return r.v.s.State().Revision
+}
+
+// Backspace runs the editor's Backspace keymap and character deletion.
+func (r *Ref) Backspace() {
+	if r != nil && r.v != nil && r.v.composing.GetUntracked() == "" {
+		r.v.backspace()
+	}
+}
+
 // PageBounds is the caret's box at pos in the surface, for an Overlay the app
 // places by the text, such as a mention's list.
 func (r *Ref) PageBounds(pos int) core.Bounds {
@@ -228,6 +260,7 @@ func (r *Ref) PageBounds(pos int) core.Bounds {
 	r.v.rev.Get()
 	r.v.geo.Get()
 	r.v.compRev.Get()
+	r.v.scrollY.Get()
 	c, ok := r.v.caretAt(pos)
 	origin, have := r.v.content.Bounds()
 	if !ok || !have {
@@ -545,6 +578,7 @@ func (p View) Render(cx *core.Scope) core.Node {
 			cx.Untrack(func() {
 				stop()
 				v.s.views = slices.DeleteFunc(v.s.views, func(o *viewHandle) bool { return o == h })
+				v.endInteractions()
 				v.s = next
 				next.views = append(next.views, h)
 				stop = next.Subscribe(func(st *State, trs []*Transaction) { v.changed(st, trs) })
@@ -600,6 +634,9 @@ func (p View) Render(cx *core.Scope) core.Node {
 	})
 	v.followShrinks()
 	v.reportContentSize()
+	if p.Suggest != nil && p.Suggest.Suggest != nil {
+		v.bindSuggest(p.Suggest)
+	}
 	role, label := core.RoleGroup, p.Label
 	if v.access != nil {
 		// Only the focused field speaks the document.
@@ -647,6 +684,22 @@ func (p View) Render(cx *core.Scope) core.Node {
 			v.escapeKey(),
 		},
 	}
+}
+
+// endInteractions ends what holds positions in the session's document, before
+// another session takes its place: a composition, drags, touch selections and
+// a reveal still waiting. A pointer still down does nothing more.
+func (v *rv) endInteractions() {
+	v.endCompositionForApp()
+	v.cancelDrag()
+	v.stopEdge()
+	v.closeEditMenu()
+	v.hideLoupe()
+	v.tableDrag.Set(tableDragState{})
+	v.press, v.dragging, v.revealReq = pressState{}, false, revealReq{}
+	v.hasGoal, v.lineUpstream = false, false
+	v.touch.hasRange, v.touch.drag = false, nil
+	v.touch.hasSweep, v.touch.sweeping, v.touch.menuOnLift = false, false, false
 }
 
 // rootStyle is the editor's own box: one that grows starts from nothing
@@ -2121,7 +2174,7 @@ func (v *rv) bubbleMenu() core.Node {
 	}
 	shown := core.NewMemo(v.cx, func() bool { return v.p.BubbleMenu() != nil })
 	return core.Presence{When: shown.Get, Then: func(cx *core.Scope) core.Node {
-		followSession(cx, v.s)
+		sessionKey.Provide(cx, func() *Session { v.rev.Get(); return v.s })
 		// As it goes, it keeps its content and place.
 		stays := func() bool { return cx.Present() && shown.Get() }
 		var content core.Node
@@ -2135,7 +2188,7 @@ func (v *rv) bubbleMenu() core.Node {
 			}
 			gone = done
 		})
-		return core.Overlay{Placement: placement, Offset: v.p.BubbleMenuOffset, Margin: 4, TestID: "rich-editor-bubble-menu",
+		return core.Overlay{Placement: placement, Offset: v.p.BubbleMenuOffset, Margin: 4, ClampRef: v.p.BubbleMenuClampRef, TestID: "rich-editor-bubble-menu",
 			Class: v.p.Classes.BubbleMenu, ClassFunc: func() string {
 				if cx.Present() {
 					return ""

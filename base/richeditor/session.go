@@ -220,6 +220,9 @@ func (v *Session) CanNamed(name string, args Attrs) bool {
 // IsActive says the node or mark of name is at the selection.
 func (v *Session) IsActive(name string, attrs Attrs) bool { return IsActive(v.state, name, attrs) }
 
+// MarkAttributes returns the attributes of the mark at the selection, if any.
+func (v *Session) MarkAttributes(name string) Attrs { return MarkAttributes(v.state, name) }
+
 // Markdown, JSON, HTML and Text are the document in those forms.
 func (v *Session) Markdown() string { return WriteMarkdown(v.state.Doc) }
 func (v *Session) JSON() string     { return DocJSONString(v.state.Doc) }

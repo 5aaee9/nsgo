@@ -578,28 +578,64 @@ func (v *rv) followShrinks() {
 	})
 }
 
-// reportContentSize gives OnContentSizeChange the document's size: the width
-// it is laid out at, to the end of its last block, as the content box itself
-// is at least as tall as the viewport.
+// The content box is at least as tall as the viewport. The document ends
+// at its last block instead.
+func (v *rv) contentSize() core.Size {
+	inner, ok := v.content.ContentBox()
+	kids := v.root.kids.GetUntracked()
+	if !ok || len(kids) == 0 {
+		return core.Size{}
+	}
+	end, ok := v.boxOf(kids[len(kids)-1])
+	if !ok {
+		return core.Size{}
+	}
+	return core.Size{Width: inner.Size.Width, Height: max(core.Points(end.Y+end.Height)-inner.Origin.Y, 0)}
+}
+
 func (v *rv) reportContentSize() {
-	if v.p.OnContentSizeChange == nil {
+	if v.p.OnContentSizeChange == nil && v.p.OnContentLayout == nil {
 		return
 	}
-	last := core.Size{}
+	var lastSize core.Size
+	var session *Session
+	var doc *Node
+	var lineage, generation uint64
+	var confirmed ContentLayout
+	var queued bool
+	var measured int
+	confirm := func() {
+		queued = false
+		if measured != v.rev.GetUntracked() || session != v.s {
+			return
+		}
+		size := v.contentSize()
+		if size.Width <= 0 || confirmed.Generation == generation && confirmed.Size == size {
+			return
+		}
+		confirmed = ContentLayout{Size: size, Revision: session.State().Revision, Generation: generation}
+		v.p.OnContentLayout(confirmed)
+	}
 	report := func() {
-		inner, ok := v.content.ContentBox()
-		kids := v.root.kids.Get()
-		if !ok || len(kids) == 0 {
-			return
+		if v.p.OnContentLayout != nil {
+			st := v.s.State()
+			if session != v.s || doc != st.Doc || lineage != st.lineage {
+				session, doc, lineage = v.s, st.Doc, st.lineage
+				generation++
+			}
+			measured = v.rev.GetUntracked()
+			// Layout callbacks can cause more rounds in this same commit.
+			// Read the final frames once, after all those rounds have run.
+			if !queued {
+				queued = true
+				v.cx.Post(confirm)
+			}
 		}
-		end, ok := v.boxOf(kids[len(kids)-1])
-		if !ok {
-			return
-		}
-		size := core.Size{Width: inner.Size.Width, Height: max(core.Points(end.Y+end.Height)-inner.Origin.Y, 0)}
-		if size.Width > 0 && size != last {
-			last = size
-			v.p.OnContentSizeChange(size)
+		if v.p.OnContentSizeChange != nil {
+			if size := v.contentSize(); size.Width > 0 && size != lastSize {
+				lastSize = size
+				v.p.OnContentSizeChange(size)
+			}
 		}
 	}
 	v.cx.Effect(func() {
@@ -607,15 +643,13 @@ func (v *rv) reportContentSize() {
 		v.cx.Untrack(report)
 	})
 	v.cx.Effect(func() {
-		// A change is laid out by the next commit; one that only takes a
-		// block away moves nothing that reports it.
-		v.rev.Get()
-		v.cx.Untrack(func() {
-			v.content.Measure(func(_, _ core.Bounds, ok bool) {
-				if ok {
-					v.cx.Untrack(report)
-				}
-			})
+		// A replacement of the same size and a removed last block may
+		// leave every remaining block at exactly the same frame.
+		rev := v.rev.Get()
+		v.content.Measure(func(_, _ core.Bounds, ok bool) {
+			if ok && rev == v.rev.GetUntracked() {
+				v.cx.Untrack(report)
+			}
 		})
 	})
 }

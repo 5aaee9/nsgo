@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/base/richeditor"
 	"github.com/nsgo-dev/nsgo/core"
@@ -339,6 +340,177 @@ func TestScrollAndContentSizeReachTheApp(t *testing.T) {
 	none.ScrollTo(core.Point{}, false)
 	if none.ScrollOffset() != (core.Point{}) || (&richeditor.Ref{}).ScrollOffset() != (core.Point{}) {
 		t.Fatal("an unmounted editor has an offset")
+	}
+}
+
+func TestContentLayoutConfirmsOnlyTheCurrentDocument(t *testing.T) {
+	first, second := session(t, lines(1)), session(t, "second")
+	var current *core.Signal[*richeditor.Session]
+	var layouts []richeditor.ContentLayout
+	var sizes []core.Size
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		current = core.NewSignal(cx, first)
+		return sized(nil, "rich", core.Style{Width: core.Pt(300), Height: core.Pt(100)}, func(v *richeditor.View) {
+			v.EditorFunc = current.Get
+			v.OnContentSizeChange = func(size core.Size) { sizes = append(sizes, size) }
+			v.OnContentLayout = func(l richeditor.ContentLayout) { layouts = append(layouts, l) }
+		})
+	}, desktop())
+	var generation uint64
+	check := func(s *richeditor.Session, height core.Points) {
+		t.Helper()
+		app.Settle()
+		if len(layouts) != 1 {
+			t.Fatalf("wanted one confirmed layout, got %+v", layouts)
+		}
+		l := layouts[0]
+		if l.Generation <= generation || l.Revision != s.State().Revision || l.Size != (core.Size{Width: 300, Height: height}) {
+			t.Fatalf("layout %+v, want generation after %d, revision %d, 300 by %v", l, generation, s.State().Revision, height)
+		}
+		generation, layouts = l.Generation, nil
+	}
+	check(first, 20)
+	app.Post(func() {
+		setLines(t, first, 5)
+		current.Set(second)
+	})
+	check(second, 20)
+	app.Post(func() {
+		setLines(t, second, 8)
+		setLines(t, second, 1)
+	})
+	check(second, 20)
+	if len(sizes) != 1 {
+		t.Fatalf("same size reported again: %v", sizes)
+	}
+	app.Post(func() { setLines(t, first, 10) })
+	caretTo(app, second, docEnd(second))
+	if len(layouts) != 0 {
+		t.Fatalf("detached session or selection produced layouts: %+v", layouts)
+	}
+	app.Post(func() { setLines(t, second, 3) })
+	check(second, 60)
+}
+
+func TestSessionSwapEndsDrags(t *testing.T) {
+	check := func(t *testing.T, s *richeditor.Session) {
+		t.Helper()
+		if s.Text() != "x" || !s.State().Selection.Empty() {
+			t.Fatalf("the old session's drag left %q, selection %d-%d", s.Text(), s.State().Selection.From(), s.State().Selection.To())
+		}
+	}
+	t.Run("selection", func(t *testing.T) {
+		first, second := session(t, lines(20)), session(t, "x")
+		app, swap := swapEditor(t, first)
+		// From far past the second document's end into the edge that scrolls.
+		f := app.TouchWith("id:rich-editor-content", core.Point{X: 5, Y: 170}, core.PointerState{Pointer: core.PointerMouse})
+		f.Hold(150 * time.Millisecond)
+		f.Move(core.Point{X: 40, Y: 195})
+		if first.State().Selection.Empty() {
+			t.Fatal("the drag selected nothing")
+		}
+		swap(second)
+		app.Advance(100 * time.Millisecond)
+		f.Move(core.Point{X: 20, Y: 10})
+		f.Lift()
+		app.Settle()
+		check(t, second)
+	})
+	t.Run("blocks", func(t *testing.T) {
+		const preview = "id:rich-editor-drag-preview"
+		first, second := session(t, lines(20)), session(t, "x")
+		app, swap := swapEditor(t, first)
+		from, _ := blockPositions(first.State().Doc, 8)
+		app.Post(func() { first.DragBlock(from, 10, 30) })
+		app.Settle()
+		if !app.Exists(preview) {
+			t.Fatal("no drag started")
+		}
+		swap(second)
+		if app.Exists(preview) {
+			t.Fatal("the drag outlived its session")
+		}
+		app.Post(func() {
+			second.DragTo(10, 10)
+			if second.EndDrag() {
+				t.Error("the old session's drag moved blocks")
+			}
+		})
+		app.Settle()
+		check(t, second)
+	})
+}
+
+func TestEditorRefAndBubbleMenuFollowSession(t *testing.T) {
+	first, second := session(t, "plain"), session(t, "**other**")
+	for _, s := range []*richeditor.Session{first, second} {
+		st := s.State()
+		s.Dispatch(st.Tr().SetSelection(richeditor.TextSelectionAt(st.Doc, 1, docEnd(s))))
+	}
+	var ref richeditor.Ref
+	var clamp core.Ref
+	var current *core.Signal[*richeditor.Session]
+	var observed *richeditor.Session
+	var revision int
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		current = core.NewSignal(cx, first)
+		cx.Post(func() {
+			cx.Effect(func() {
+				revision = ref.Revision()
+				observed = ref.Session()
+			})
+		})
+		v := richeditor.View{EditorFunc: current.Get, Ref: &ref, BubbleMenuClampRef: &clamp,
+			BubbleMenu: func() core.Node {
+				return richeditor.Toolbar{Children: []core.Node{
+					richeditor.ToolbarButton{TestID: "bold", Command: "toggleBold", Active: "bold", Children: label("B")}}}
+			}}
+		v.Styles.BubbleMenu = core.Style{Width: core.Pt(120), Height: core.Pt(32)}
+		return core.View{Ref: &clamp, TestID: "column", Style: core.Style{Position: core.Absolute,
+			Left: core.Pt(90), Top: core.Pt(80), Width: core.Pt(240)}, Children: []core.Node{v}}
+	}, desktop())
+	menu := pageBox(app, "id:rich-editor-bubble-menu")
+	if box := pageBox(app, "id:column"); !near(menu.Origin.X, box.Origin.X) || menu.Size.Width != 120 {
+		t.Fatalf("menu %v should start at the column's left edge %v", menu, box)
+	}
+	if observed != first || app.Find("id:bold").Props.Pressed {
+		t.Fatal("initial session not reflected in toolbar or ref")
+	}
+	app.Post(func() { current.Set(second) })
+	app.Settle()
+	if observed != second || revision != second.State().Revision || !app.Find("id:bold").Props.Pressed {
+		t.Fatal("equal revisions hid the session swap from toolbar or ref")
+	}
+	app.Press("id:bold")
+	app.Settle()
+	if second.IsActive("bold", nil) || first.IsActive("bold", nil) || revision != second.State().Revision {
+		t.Fatal("toolbar press did not edit the current session")
+	}
+	caretTo(app, second, docEnd(second))
+	app.Post(ref.Backspace)
+	app.Settle()
+	if second.Text() != "othe" || first.Text() != "plain" || revision != second.State().Revision {
+		t.Fatalf("Backspace: first=%q, second=%q, revision=%d", first.Text(), second.Text(), revision)
+	}
+}
+
+func TestOverlayClampFollowsMeasuredWidth(t *testing.T) {
+	var clamp core.Ref
+	var width *core.Signal[core.Points]
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		width = core.NewSignal(cx, core.Points(80))
+		return column(340, 200,
+			core.View{Ref: &clamp, TestID: "bounds", Style: core.Style{Width: core.Pt(200), Height: core.Pt(40)}},
+			core.Overlay{TestID: "popup", ClampRef: &clamp, AnchorBounds: func() core.Bounds {
+				return core.Bounds{Origin: core.Point{X: 310, Y: 100}}
+			}, StyleFunc: func() core.Style { return core.Style{Width: core.Pt(width.Get()), Height: core.Pt(30)} }})
+	}, desktop())
+	for _, w := range []core.Points{80, 127} {
+		app.Post(func() { width.Set(w) })
+		box, popup := pageBox(app, "id:bounds"), pageBox(app, "id:popup")
+		if popup.Size.Width != w || !near(popup.Origin.X+w, box.Origin.X+box.Size.Width) || !near(popup.Origin.Y, 100) {
+			t.Fatalf("popup %v should end at %v without moving vertically", popup, box)
+		}
 	}
 }
 

@@ -24,7 +24,8 @@ type SuggestOptions struct {
 	Triggers []SuggestTrigger
 	// OnOpen and OnClose hear a query start and end.
 	OnOpen, OnClose func()
-	// OnAccept, when set, replaces Input's default text edit on Accept so a custom editor can replace UTF-16 range [from, to) with text or an inline token.
+	// OnAccept replaces the default Input edit. Its range is in UTF-16 for
+	// Input and Feed, or in the editor's own positions for SetMatch.
 	OnAccept func(from, to int, text string)
 }
 
@@ -47,6 +48,9 @@ type Suggest struct {
 	from, to  int
 	// dismissed is the offset of the trigger Escape, Close or Accept closed, or -1: the query stays closed on that trigger, moved by edits before it, while its match holds, as base/richeditor's Suggestion does.
 	dismissed int
+	explicit  bool
+	dismiss   *func()
+	keys      map[string]*func()
 	// t and n are the field the Suggest is bound to.
 	t *Tree
 	n *node
@@ -111,7 +115,7 @@ func (s *Suggest) SetControls(refs []*Ref) {
 	s.controls.Set(slices.Clone(refs))
 }
 
-// Accept replaces the trigger and the query with text, puts the caret after it and closes the query, dismissing the trigger as Close does, so a text that starts with the trigger, such as "@alice", does not reopen it. An uncontrolled field takes the text itself, a controlled one through its OnChange. When SuggestOptions.OnAccept is set, it runs with the UTF-16 range [from, to) instead of editing an Input.
+// Accept replaces the trigger and the query with text, puts the caret after it and closes the query, dismissing the trigger as Close does, so a text that starts with the trigger, such as "@alice", does not reopen it. An uncontrolled field takes the text itself, a controlled one through its OnChange. When SuggestOptions.OnAccept is set, it handles the replacement in the editor's coordinates.
 func (s *Suggest) Accept(text string) {
 	if !s.Open() {
 		return
@@ -121,6 +125,10 @@ func (s *Suggest) Accept(text string) {
 		s.dismissed = from
 		s.close()
 		s.opts.OnAccept(from, to, text)
+		return
+	}
+	if s.explicit {
+		s.Close()
 		return
 	}
 	start := UTF16Offset(s.value, s.from)
@@ -175,6 +183,94 @@ func (s *Suggest) edit(value string) {
 	t.changed = true
 }
 
+// SetMatch reports a focused editor's match in its own document positions.
+// OnAccept handles [from, to); no Input edit is made. Close suppresses the
+// same trigger until the editor reports ClearMatch or another match.
+func (s *Suggest) SetMatch(trigger, query string, from, to int) {
+	if s == nil {
+		return
+	}
+	if from < 0 || to < from || trigger == "" {
+		s.ClearMatch()
+		return
+	}
+	if !s.focused.GetUntracked() {
+		return
+	}
+	s.explicit = true
+	if trigger != s.trigger.GetUntracked() {
+		s.dismissed = -1
+	}
+	s.match(trigger, query, from, to)
+}
+
+// ClearMatch ends a match that no longer exists, releasing its dismissal.
+func (s *Suggest) ClearMatch() {
+	if s == nil {
+		return
+	}
+	s.dismissed, s.from, s.to = -1, 0, 0
+	s.explicit = false
+	s.close()
+}
+
+// Reset forgets the previous document, even when its replacement has the
+// same text. Focus and the editor and list bindings stay in place.
+func (s *Suggest) Reset() {
+	if s == nil {
+		return
+	}
+	s.cx.Batch(func() {
+		s.value, s.selection = "", TextRange{}
+		s.ClearMatch()
+		s.trigger.Set("")
+		s.query.Set("")
+		s.anchor.Set(Bounds{})
+		s.SetActiveDescendant(nil)
+		s.SetControls(nil)
+		s.composing.Set(false)
+	})
+}
+
+// OnDismiss lets a structured editor dismiss its own match on Close.
+// Losing focus, accepting and clearing a match do not dismiss it this way.
+func (s *Suggest) OnDismiss(cx *Scope, fn func()) {
+	s.dismiss = &fn
+	cx.Cleanup(func() {
+		if s.dismiss == &fn {
+			s.dismiss = nil
+		}
+	})
+}
+
+// BindKey binds a list action for both keyboard shortcuts and HandleKey
+// while cx lives. The list binds only keys it can consume.
+func (s *Suggest) BindKey(cx *Scope, key string, opts KeyOptions, fn func()) {
+	cx.OnKeyWith(key, opts, fn)
+	if s.keys == nil {
+		s.keys = make(map[string]*func())
+	}
+	s.keys[key] = &fn
+	cx.Cleanup(func() {
+		if s.keys[key] == &fn {
+			delete(s.keys, key)
+		}
+	})
+}
+
+// HandleKey offers a key in OnKey notation ("down", "shift+tab", "enter")
+// to the attached list before a custom editor runs its own keymap.
+func (s *Suggest) HandleKey(key string) bool {
+	if s == nil || !s.open.GetUntracked() || s.composing.GetUntracked() {
+		return false
+	}
+	if fn := s.keys[key]; fn != nil {
+		(*fn)()
+		return true
+	}
+	return false
+}
+
 // Feed reports a custom editor's text and UTF-16 selection after a user edit or caret move, preserving any dismissed trigger across edits before it.
 func (s *Suggest) Feed(value string, selection TextRange) {
 	if s == nil {
@@ -221,10 +317,15 @@ func (s *Suggest) SetComposing(on bool) {
 
 // Close ends an active query without changing the field. It stays closed on the trigger it closed, however the query grows or the caret moves within it, until that match ends or a trigger starts elsewhere.
 func (s *Suggest) Close() {
-	if s.open.GetUntracked() {
-		s.dismissed = s.from
+	if s == nil || !s.open.GetUntracked() {
+		return
 	}
+	s.dismissed = s.from
+	dismiss := s.dismiss
 	s.close()
+	if dismiss != nil && s.dismiss == dismiss {
+		(*dismiss)()
+	}
 }
 
 func (s *Suggest) close() {
@@ -323,6 +424,7 @@ func (s *Suggest) focus(on bool) {
 func (s *Suggest) compose(on bool) { s.composing.Set(on) }
 
 func (s *Suggest) update() {
+	s.explicit = false
 	if !s.focused.GetUntracked() || s.selection.Start != s.selection.End {
 		s.close()
 		return
@@ -333,6 +435,10 @@ func (s *Suggest) update() {
 		s.close()
 		return
 	}
+	s.match(trigger, query, from, to)
+}
+
+func (s *Suggest) match(trigger, query string, from, to int) {
 	if from == s.dismissed {
 		s.close()
 		return

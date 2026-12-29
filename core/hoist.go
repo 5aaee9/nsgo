@@ -61,10 +61,11 @@ type hoistNode struct {
 
 // overlayAnchorSample holds the native animated translations sampled for an
 // anchored overlay, for both surface-space outside-press checks and placement
-// relative to the overlay's host.
+// relative to the overlay's host. clamp is its ClampRef's view, nil without one.
 type overlayAnchorSample struct {
-	anchor, host           *node
+	anchor, host, clamp    *node
 	anchorShift, hostShift Point
+	clampShift             Points
 	ready                  bool
 	fresh                  bool
 	stale                  bool
@@ -75,6 +76,7 @@ type overlayAnchorSample struct {
 
 type overlayAnchorRead struct {
 	anchorShift, hostShift Point
+	clampShift             Points
 	pending                int
 }
 
@@ -580,7 +582,7 @@ func (t *Tree) mountModal(cx *Scope, parent *node, m Modal) {
 	}
 	// What a modal's content keeps clear of is the surface's safe area, or
 	// what the platform reported of a modal it sized, less any software
-	// keyboard covering the bottom edge.
+	// keyboard or keyboard floor covering the bottom edge.
 	inner := cx.Child()
 	env := cx.Env()
 	insets := func() Edges {
@@ -590,7 +592,7 @@ func (t *Tree) mountModal(cx *Scope, parent *node, m Modal) {
 		} else {
 			in = t.modalArea(n, env.SafeArea(), env.OS()).insets
 		}
-		return subtractKeyboard(in, env.KeyboardHeight())
+		return subtractKeyboard(in, max(env.KeyboardHeight(), env.KeyboardFloor()))
 	}
 	// Provided while inner runs, so it is inner's own.
 	t.within(inner, func() {
@@ -864,6 +866,32 @@ func (t *Tree) placeOverlay(n *node, host *node, hostSize Size) {
 			// The platform's area leaves its system's bars out already.
 			area = beyondArea(beyond, o.Margin)
 		}
+		// Clamp only the origin. Holding to the available room may remeasure
+		// the popup, and narrowing that room would also change its height.
+		clampX := func(x, width Points) Points {
+			ref := o.ClampRef
+			if ref == nil || ref.t != t || !ref.placed() || hiddenIn(ref.n) {
+				return x
+			}
+			box := t.surfaceBounds(ref.n)
+			sample := n.hoist.anchorSample
+			if sample != nil && sample.clamp == ref.n {
+				box.Origin.X += sample.clampShift
+			}
+			if host != t.view {
+				box.Origin.X -= t.surfaceBounds(host).Origin.X
+				if sample != nil && sample.host == host {
+					box.Origin.X -= sample.hostShift.X
+				}
+			}
+			left := max(area.Origin.X, box.Origin.X)
+			right := min(area.Origin.X+area.Size.Width, box.Origin.X+box.Size.Width)
+			if right <= left {
+				return x
+			}
+			left = min(left, area.Origin.X+max(area.Size.Width-width, 0))
+			return max(left, min(x, right-width))
+		}
 		if o.HoldToRoom || n.hoist.heldWidth > 0 {
 			var width Points
 			if o.HoldToRoom {
@@ -890,6 +918,10 @@ func (t *Tree) placeOverlay(n *node, host *node, hostSize Size) {
 		// when it places n itself, with the room it had there.
 		placeIn := func(size Size, side Placement) (Point, Placement, Size) {
 			origin, wantSide, room := place(anchor, size, area, side, o.Align, o.Offset, o.AlignOffset, rtl)
+			// Beside the anchor, a horizontal clamp could move it over the anchor.
+			if wantSide == PlaceTop || wantSide == PlaceBottom {
+				origin.X = clampX(origin.X, size.Width)
+			}
 			if beyond != nil && beyond.byPlatform {
 				room = beyondSpace(n, beyond, anchor)
 				room = Size{Width: max(room.Width-2*o.Margin, 0), Height: max(room.Height-2*o.Margin, 0)}
@@ -927,6 +959,7 @@ func (t *Tree) placeOverlay(n *node, host *node, hostSize Size) {
 			origin = Point{X: keep(x+across, area.Origin.X, area.Origin.X+area.Size.Width, size.Width),
 				Y: keep(anchor.Origin.Y+(anchor.Size.Height-at.Size.Height)/2-at.Origin.Y, area.Origin.Y,
 					area.Origin.Y+area.Size.Height, size.Height)}
+			origin.X = clampX(origin.X, size.Width)
 			side, room = want, area.Size
 			if beyond != nil && beyond.byPlatform {
 				// Over its anchor: the platform puts it below its own top.
@@ -1106,8 +1139,12 @@ func (t *Tree) sampleOverlayAnchor(n, host *node) {
 		h.anchorSample = nil
 		return
 	}
+	var clamp *node
+	if c := h.overlay.ClampRef; c != nil && c.t == t && c.placed() {
+		clamp = c.n
+	}
 	s := h.anchorSample
-	if s != nil && s.anchor == ref.n && s.host == host {
+	if s != nil && s.anchor == ref.n && s.host == host && s.clamp == clamp {
 		if s.fresh {
 			s.fresh = false
 			s.commit = t.commits
@@ -1123,13 +1160,14 @@ func (t *Tree) sampleOverlayAnchor(n, host *node) {
 		}
 	}
 	// Count the contribution of a node on both native paths. If the host
-	// moves with the anchor, that motion cancels in host coordinates.
-	var weights map[uint32][2]Point
-	for i, start := range [2]*node{ref.n, host} {
+	// moves with the anchor, that motion cancels in host coordinates. The
+	// ClampRef has its own path, as the anchor may move inside it.
+	var weights map[uint32][3]Point
+	for i, start := range [3]*node{ref.n, host, clamp} {
 		for p := start; p != nil && p != t.view; p = p.nativeParent() {
 			if a := p.style.Animated; a != nil {
 				for axis, value := range [2]AnimatedNode{a.TranslateX, a.TranslateY} {
-					if value == nil {
+					if value == nil || i == 2 && axis == 1 {
 						continue
 					}
 					id := value.AnimatedNodeID()
@@ -1137,7 +1175,7 @@ func (t *Tree) sampleOverlayAnchor(n, host *node) {
 						continue
 					}
 					if weights == nil {
-						weights = make(map[uint32][2]Point)
+						weights = make(map[uint32][3]Point)
 					}
 					weight := weights[id]
 					if axis == 0 {
@@ -1158,12 +1196,12 @@ func (t *Tree) sampleOverlayAnchor(n, host *node) {
 		return
 	}
 	var sample *overlayAnchorSample
-	if s != nil && s.anchor == ref.n && s.host == host {
+	if s != nil && s.anchor == ref.n && s.host == host && s.clamp == clamp {
 		sample = s
 		sample.commit = t.commits
 	} else {
 		ready := n.created && !n.hidden
-		sample = &overlayAnchorSample{anchor: ref.n, host: host, ready: ready, commit: t.commits}
+		sample = &overlayAnchorSample{anchor: ref.n, host: host, clamp: clamp, ready: ready, commit: t.commits}
 		if s != nil {
 			if !ready {
 				sample.focus = s.focus
@@ -1186,11 +1224,13 @@ func (t *Tree) sampleOverlayAnchor(n, host *node) {
 			read.anchorShift.Y += weight[0].Y * v
 			read.hostShift.X += weight[1].X * v
 			read.hostShift.Y += weight[1].Y * v
+			read.clampShift += weight[2].X * v
 			if read.pending--; read.pending == 0 {
 				sample.reading = nil
-				changed := !sample.ready || sample.anchorShift != read.anchorShift || sample.hostShift != read.hostShift
+				changed := !sample.ready || sample.anchorShift != read.anchorShift || sample.hostShift != read.hostShift || sample.clampShift != read.clampShift
 				sample.anchorShift = read.anchorShift
 				sample.hostShift = read.hostShift
+				sample.clampShift = read.clampShift
 				sample.ready = true
 				t.commands = append(t.commands, sample.focus...)
 				sample.focus = nil

@@ -121,6 +121,35 @@ func has[T any](m map[string]*T, name string, f func(*T) Command) Command {
 	return func(*State, func(*Transaction)) bool { return false }
 }
 
+// MarkAttributes returns a copy of the first selected mark's attributes
+// by name, or nil if absent. At a caret, stored marks take precedence.
+func MarkAttributes(s *State, name string) Attrs {
+	t := s.Schema.Marks[name]
+	if t == nil {
+		return nil
+	}
+	var mark *Mark
+	if s.Selection.Empty() {
+		mark = t.IsInSet(orMarksHere(s, s.Selection.FromPos()))
+	} else {
+		for _, r := range s.Selection.Ranges() {
+			s.Doc.NodesBetween(r.From.Pos, r.To.Pos, func(n *Node, _ int, _ *Node, _ int) bool {
+				if mark == nil && n.IsInline() {
+					mark = t.IsInSet(n.Marks)
+				}
+				return mark == nil
+			}, 0)
+			if mark != nil {
+				break
+			}
+		}
+	}
+	if mark == nil {
+		return nil
+	}
+	return maps.Clone(mark.Attrs)
+}
+
 // IsMarkActive says the selection is in a mark of t with attrs.
 func IsMarkActive(s *State, t *MarkType, attrs Attrs) bool {
 	sel := s.Selection
