@@ -285,6 +285,25 @@ final class Audio {
         return address == null || address.isEmpty() ? String.valueOf(type) : type + ":" + address;
     }
 
+    /** The communication device a route picks on API 31 and later, null for the system's choice. A wired or USB headset takes the earpiece's place while connected, as Android itself offers no earpiece then. */
+    static AudioDeviceInfo communicationDevice(AudioManager am, int route) {
+        if (route == ROUTE_DEFAULT) return null;
+        AudioDeviceInfo earpiece = null;
+        for (AudioDeviceInfo dev : am.getAvailableCommunicationDevices()) {
+            int type = dev.getType();
+            if (route == ROUTE_SPEAKER && type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) return dev;
+            if (route == ROUTE_BLUETOOTH
+                    && (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLE_HEADSET)) {
+                return dev;
+            }
+            if (route == ROUTE_EARPIECE) {
+                if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET || type == AudioDeviceInfo.TYPE_USB_HEADSET) return dev;
+                if (type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) earpiece = dev;
+            }
+        }
+        return earpiece;
+    }
+
     private static int outputPriority(int type) {
         switch (type) {
             case AudioDeviceInfo.TYPE_WIRED_HEADSET:
@@ -352,21 +371,7 @@ final class Audio {
         }
         try {
             if (Build.VERSION.SDK_INT >= 31) {
-                AudioDeviceInfo chosen = null;
-                for (AudioDeviceInfo dev : am.getAvailableCommunicationDevices()) {
-                    int type = dev.getType();
-                    if (route == ROUTE_SPEAKER && type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
-                        chosen = dev;
-                        break;
-                    } else if (route == ROUTE_EARPIECE && type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
-                        chosen = dev;
-                        break;
-                    } else if (route == ROUTE_BLUETOOTH
-                            && (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLE_HEADSET)) {
-                        chosen = dev;
-                        break;
-                    }
-                }
+                AudioDeviceInfo chosen = communicationDevice(am, route);
                 if (chosen != null) {
                     am.setCommunicationDevice(chosen);
                 } else {

@@ -41,7 +41,7 @@ const (
 	OutputRouteDefault = core.AudioOutputRouteDefault
 	// OutputRouteSpeaker routes voice-call audio to the built-in loudspeaker.
 	OutputRouteSpeaker = core.AudioOutputRouteSpeaker
-	// OutputRouteEarpiece routes voice-call audio to the built-in earpiece/receiver.
+	// OutputRouteEarpiece routes voice-call audio to the built-in earpiece/receiver, or, on Android, to the wired or USB headset that takes its place while connected.
 	OutputRouteEarpiece = core.AudioOutputRouteEarpiece
 	// OutputRouteBluetooth prefers a connected Bluetooth communication headset when available.
 	OutputRouteBluetooth = core.AudioOutputRouteBluetooth

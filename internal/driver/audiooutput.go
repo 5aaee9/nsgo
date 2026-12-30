@@ -73,7 +73,7 @@ const (
 	AudioOutputRouteDefault AudioOutputRoute = iota
 	// AudioOutputRouteSpeaker routes voice-call audio to the built-in loudspeaker.
 	AudioOutputRouteSpeaker
-	// AudioOutputRouteEarpiece routes voice-call audio to the built-in earpiece/receiver.
+	// AudioOutputRouteEarpiece routes voice-call audio to the built-in earpiece/receiver, or to the wired or USB headset that takes its place while connected.
 	AudioOutputRouteEarpiece
 	// AudioOutputRouteBluetooth prefers a connected Bluetooth communication headset when available.
 	AudioOutputRouteBluetooth

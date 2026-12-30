@@ -870,22 +870,11 @@ final class VoiceSession {
             if (am == null) return "AudioManager unavailable";
             try {
                 if (Build.VERSION.SDK_INT >= 31) {
-                    if (newRoute == Audio.ROUTE_DEFAULT) {
+                    AudioDeviceInfo chosen = Audio.communicationDevice(am, newRoute);
+                    if (chosen != null) {
+                        am.setCommunicationDevice(chosen);
+                    } else {
                         am.clearCommunicationDevice();
-                        return "";
-                    }
-                    int wantType = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
-                    if (newRoute == Audio.ROUTE_EARPIECE) {
-                        wantType = AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
-                    } else if (newRoute == Audio.ROUTE_BLUETOOTH) {
-                        wantType = AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
-                    }
-                    for (AudioDeviceInfo dev : am.getAvailableCommunicationDevices()) {
-                        int t = dev.getType();
-                        if (t == wantType || (newRoute == Audio.ROUTE_BLUETOOTH && t == AudioDeviceInfo.TYPE_BLE_HEADSET)) {
-                            am.setCommunicationDevice(dev);
-                            return "";
-                        }
                     }
                     return "";
                 }

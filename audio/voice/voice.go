@@ -58,7 +58,7 @@ const (
 	RouteDefault = core.AudioOutputRouteDefault
 	// RouteSpeaker routes voice-call audio to the built-in loudspeaker.
 	RouteSpeaker = core.AudioOutputRouteSpeaker
-	// RouteEarpiece routes voice-call audio to the built-in earpiece/receiver.
+	// RouteEarpiece routes voice-call audio to the built-in earpiece/receiver, or, on Android, to the wired or USB headset that takes its place while connected.
 	RouteEarpiece = core.AudioOutputRouteEarpiece
 	// RouteBluetooth prefers a connected Bluetooth communication headset when available.
 	RouteBluetooth = core.AudioOutputRouteBluetooth
