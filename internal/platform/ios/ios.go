@@ -2770,10 +2770,10 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 		case driver.ItemEditMenu:
 			if v.input != nil && !onTV() {
-				if it.Count == 0 {
+				if custom := it.EditMenuActions(); it.Count == 0 && len(custom) == 0 {
 					v.input.closeEditMenu()
 				} else {
-					v.openEditMenu(it.Frame, driver.EditAction(it.Count))
+					v.openEditMenu(it.Frame, driver.EditAction(it.Count), custom)
 				}
 			}
 		case driver.ItemTextLoupe:
