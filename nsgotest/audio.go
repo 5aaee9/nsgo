@@ -416,7 +416,7 @@ func (a *App) SetAudioOutputDevices(devices []core.AudioOutputDevice) {
 	a.AudioOutputDevices = slices.Clone(devices)
 	ddevs := make([]driver.AudioOutputDevice, len(devices))
 	for i, d := range devices {
-		ddevs[i] = driver.AudioOutputDevice{ID: d.ID, Name: d.Name, Default: d.Default}
+		ddevs[i] = driver.AudioOutputDevice{ID: d.ID, Name: d.Name, Kind: d.Kind, Default: d.Default}
 	}
 	a.post(driver.Event{Kind: driver.EventAudio, Data: &driver.AudioEvent{
 		Phase:   driver.AudioOutputDevicesChanged,
@@ -438,7 +438,7 @@ func (e testAudioEngine) AudioOutputDevices() []driver.AudioOutputDevice {
 	}
 	out := make([]driver.AudioOutputDevice, len(e.app.AudioOutputDevices))
 	for i, d := range e.app.AudioOutputDevices {
-		out[i] = driver.AudioOutputDevice{ID: d.ID, Name: d.Name, Default: d.Default}
+		out[i] = driver.AudioOutputDevice{ID: d.ID, Name: d.Name, Kind: d.Kind, Default: d.Default}
 	}
 	return out
 }

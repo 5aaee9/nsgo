@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/platform/audiokind"
 	"github.com/nsgo-dev/nsgo/internal/platform/pcmoutput"
 )
 
@@ -130,29 +131,47 @@ type wasapiPropVariant struct {
 	pad uintptr
 }
 
-var pkeyWASAPIFriendlyName = wasapiPropertyKey{
-	fmtid: parseGUID("a45c254e-df1c-4efd-8020-67d146a850e0"),
-	pid:   14,
-}
+var (
+	pkeyWASAPIFriendlyName = wasapiPropertyKey{fmtid: parseGUID("a45c254e-df1c-4efd-8020-67d146a850e0"), pid: 14}
+	pkeyWASAPIEnumerator   = wasapiPropertyKey{fmtid: parseGUID("a45c254e-df1c-4efd-8020-67d146a850e0"), pid: 24}
+	pkeyWASAPIFormFactor   = wasapiPropertyKey{fmtid: parseGUID("1da5d803-d492-4edd-8c23-e0c0ffee7f0e"), pid: 0}
+)
 
-func wasapiDeviceFriendlyName(dev *comObject) string {
+// wasapiDeviceInfo reads an endpoint's friendly name and what sort of device it is.
+func wasapiDeviceInfo(dev *comObject) (name string, kind driver.AudioDeviceKind) {
 	if dev == nil {
-		return ""
+		return "", driver.AudioDeviceUnknown
 	}
 	var store *comObject
 	if hr := dev.call(mmDeviceOpenPropertyStore, 0 /*STGM_READ*/, uintptr(unsafe.Pointer(&store))); failed(hr) || store == nil {
-		return ""
+		return "", driver.AudioDeviceUnknown
 	}
 	defer store.release()
-	var pv wasapiPropVariant
-	if hr := store.call(mmPropStoreGetValue, uintptr(unsafe.Pointer(&pkeyWASAPIFriendlyName)), uintptr(unsafe.Pointer(&pv))); failed(hr) {
-		return ""
+	get := func(key *wasapiPropertyKey, read func(pv *wasapiPropVariant)) {
+		var pv wasapiPropVariant
+		if hr := store.call(mmPropStoreGetValue, uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(&pv))); failed(hr) {
+			return
+		}
+		defer wasapiPropVariantClear.Call(uintptr(unsafe.Pointer(&pv)))
+		read(&pv)
 	}
-	defer wasapiPropVariantClear.Call(uintptr(unsafe.Pointer(&pv)))
-	if pv.vt != 31 /*VT_LPWSTR*/ || pv.val == nil {
-		return ""
+	text := func(pv *wasapiPropVariant) string {
+		if pv.vt != 31 /*VT_LPWSTR*/ || pv.val == nil {
+			return ""
+		}
+		return wideString((*uint16)(pv.val))
 	}
-	return wideString((*uint16)(pv.val))
+	var enumerator string
+	var form uint32
+	hasForm := false
+	get(&pkeyWASAPIFriendlyName, func(pv *wasapiPropVariant) { name = text(pv) })
+	get(&pkeyWASAPIEnumerator, func(pv *wasapiPropVariant) { enumerator = text(pv) })
+	get(&pkeyWASAPIFormFactor, func(pv *wasapiPropVariant) {
+		if pv.vt == 19 /*VT_UI4*/ {
+			form, hasForm = *(*uint32)(unsafe.Pointer(&pv.val)), true
+		}
+	})
+	return name, audiokind.Windows(form, hasForm, enumerator)
 }
 
 // AudioOutputDevices implements driver.AudioDeviceProvider for the Windows backend.
@@ -221,7 +240,7 @@ func (*window) AudioOutputDevices() []driver.AudioOutputDevice {
 				id = wideString(idPtr)
 				coTaskMemFree.Call(uintptr(unsafe.Pointer(idPtr)))
 			}
-			name := wasapiDeviceFriendlyName(dev)
+			name, kind := wasapiDeviceInfo(dev)
 			dev.release()
 			if id == "" {
 				continue
@@ -229,7 +248,7 @@ func (*window) AudioOutputDevices() []driver.AudioOutputDevice {
 			if name == "" {
 				name = id
 			}
-			devices = append(devices, driver.AudioOutputDevice{ID: id, Name: name, Default: id == defaultID})
+			devices = append(devices, driver.AudioOutputDevice{ID: id, Name: name, Kind: kind, Default: id == defaultID})
 		}
 		ch <- devices
 	}()

@@ -14,10 +14,54 @@ var ErrAudioNoDevice = errors.New("nsgo: audio: no output device with that ID")
 // ErrAudioRouteUnsupported reports a platform without mobile voice-call output route controls.
 var ErrAudioRouteUnsupported = errors.New("nsgo: audio: output route control is unavailable")
 
+// AudioDeviceKind says what sort of device an audio input or output is.
+type AudioDeviceKind uint8
+
+const (
+	// AudioDeviceUnknown is a device whose system does not say what it is.
+	AudioDeviceUnknown AudioDeviceKind = iota
+	// AudioDeviceBuiltIn is the computer's or phone's own microphone or speaker.
+	AudioDeviceBuiltIn
+	// AudioDeviceEarpiece is a phone's earpiece, the receiver held to the ear.
+	AudioDeviceEarpiece
+	// AudioDeviceWired is a headset, headphones or line plugged into an analog jack.
+	AudioDeviceWired
+	// AudioDeviceUSB is a USB headset, microphone or audio interface.
+	AudioDeviceUSB
+	// AudioDeviceBluetooth is a Bluetooth headset, speaker or hearing aid.
+	AudioDeviceBluetooth
+	// AudioDeviceDisplay is a display's audio over HDMI or DisplayPort.
+	AudioDeviceDisplay
+	// AudioDeviceVirtual is a device made in software, such as a virtual cable, a meeting app's driver or an aggregate of other devices.
+	AudioDeviceVirtual
+)
+
+// String returns "unknown", "builtin", "earpiece", "wired", "usb", "bluetooth", "display" or "virtual".
+func (k AudioDeviceKind) String() string {
+	switch k {
+	case AudioDeviceBuiltIn:
+		return "builtin"
+	case AudioDeviceEarpiece:
+		return "earpiece"
+	case AudioDeviceWired:
+		return "wired"
+	case AudioDeviceUSB:
+		return "usb"
+	case AudioDeviceBluetooth:
+		return "bluetooth"
+	case AudioDeviceDisplay:
+		return "display"
+	case AudioDeviceVirtual:
+		return "virtual"
+	}
+	return "unknown"
+}
+
 // AudioOutputDevice is an audio output device the system can play to.
 type AudioOutputDevice struct {
 	ID      string
 	Name    string
+	Kind    AudioDeviceKind
 	Default bool
 }
 

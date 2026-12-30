@@ -48,6 +48,7 @@ type fakeCapture struct {
 // MicrophoneDevice is an input the fake microphone lists, as microphone.Device is.
 type MicrophoneDevice struct {
 	ID, Name string
+	Kind     driver.AudioDeviceKind
 	Default  bool
 }
 
@@ -394,7 +395,7 @@ func (m *Microphone) header(r *fakeRecording) error {
 func (m *Microphone) state() map[string]any {
 	devices := make([]map[string]any, len(m.Devices))
 	for i, d := range m.Devices {
-		devices[i] = map[string]any{"id": d.ID, "name": d.Name, "default": d.Default}
+		devices[i] = map[string]any{"id": d.ID, "name": d.Name, "kind": d.Kind, "default": d.Default}
 	}
 	return map[string]any{"type": "state", "supported": true, "allowed": !m.Denied, "devices": devices}
 }

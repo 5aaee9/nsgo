@@ -30,7 +30,7 @@ var layers = []struct {
 }{
 	{"internal/layout", nil},
 	// Recording reaches Android's runtime, and nsgotest's fake, through the driver's channel outside any surface, asks for its permission as the backends do, and holds iOS's audio session with the backends' videos and speech.
-	{"microphone", []string{"internal/audiosession", "internal/driver", "internal/platform/objcblock", "internal/platform/privacy", "internal/syswait"}},
+	{"microphone", []string{"internal/audiosession", "internal/driver", "internal/platform/audiokind", "internal/platform/objcblock", "internal/platform/privacy", "internal/syswait"}},
 	// Screen capture reaches ScreenCaptureKit and AVFoundation on macOS through purego and objcblock, checks Screen Recording access through privacy, and binds nsgotest's per-app fake through internal/driver.
 	{"screencapture", []string{"core", "internal/driver", "internal/platform/objcblock", "internal/platform/privacy"}},
 	{"ble", []string{"core", "internal/driver"}},
@@ -148,6 +148,7 @@ var layers = []struct {
 	{"internal/platform/menutext", []string{"internal/driver", "desktop/locales"}},
 	{"internal/platform/mp3tag", nil},
 	{"internal/platform/objcblock", nil},
+	{"internal/platform/audiokind", []string{"internal/driver"}},
 	{"internal/platform/pcmoutput", []string{"internal/driver", "internal/syswait"}},
 	{"internal/platform/webpcm", nil},
 	{"internal/platform/perfhud", []string{"internal/driver", "internal/engine", "internal/platform/apple"}},
@@ -259,7 +260,7 @@ var platformShared = []string{
 	"internal/imageframes",
 	"internal/syslocale",
 	"internal/platform/authscheme",
-	"internal/audiosession", "internal/platform/apple", "internal/platform/canvas2d", "internal/platform/canvasdither", "internal/platform/canvaslang", "internal/platform/canvasmesh", "internal/platform/canvasshade", "internal/platform/canvastest", "internal/platform/caption", "internal/platform/codescan", "internal/platform/cuda", "internal/platform/qrpayload", "internal/platform/field", "internal/platform/finger",
+	"internal/audiosession", "internal/platform/apple", "internal/platform/audiokind", "internal/platform/canvas2d", "internal/platform/canvasdither", "internal/platform/canvaslang", "internal/platform/canvasmesh", "internal/platform/canvasshade", "internal/platform/canvastest", "internal/platform/caption", "internal/platform/codescan", "internal/platform/cuda", "internal/platform/qrpayload", "internal/platform/field", "internal/platform/finger",
 	"internal/platform/appimage", "internal/platform/fontfile", "internal/platform/hover", "internal/platform/icu", "internal/platform/imagedecode", "internal/platform/svgdecode", "internal/platform/imageload", "internal/platform/knownfolder", "internal/platform/loopback", "internal/platform/menuspeech", "internal/platform/menutext", "internal/platform/objcblock", "internal/platform/perfhud", "internal/platform/picked", "internal/platform/privacy", "internal/platform/queue", "internal/platform/raster", "internal/platform/raster/gofallback", "internal/platform/scrollbar", "internal/platform/shareinbox", "internal/platform/speechd",
 	"internal/platform/mp3tag", "internal/platform/ops", "internal/platform/pcmoutput", "internal/platform/textruns", "internal/platform/textselect", "internal/platform/unixinstance", "internal/platform/updatedownload", "internal/platform/updatefeed", "internal/platform/updates", "internal/platform/videoalpha", "internal/platform/videoplay", "internal/platform/viewtree", "internal/platform/vkgpu", "internal/platform/wasmhost", "internal/platform/glgpu", "internal/platform/webgl", "internal/platform/webpcm", "internal/platform/webstorage", "internal/platform/webstyle", "internal/shaderir/",
 }

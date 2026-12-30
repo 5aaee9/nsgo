@@ -13,6 +13,7 @@ import (
 
 	"github.com/ebitengine/purego"
 
+	"github.com/nsgo-dev/nsgo/internal/platform/audiokind"
 	"github.com/nsgo-dev/nsgo/internal/syswait"
 )
 
@@ -52,18 +53,23 @@ type paCVolume struct {
 }
 
 // paSourceInfo matches the prefix of C's struct pa_source_info on Linux
-// through monitor_of_sink.
+// through proplist.
 type paSourceInfo struct {
-	_             structs.HostLayout
-	name          *byte
-	index         uint32
-	description   *byte
-	sampleSpec    paSampleSpec
-	channelMap    paChannelMap
-	ownerModule   uint32
-	volume        paCVolume
-	mute          int32
-	monitorOfSink uint32
+	_                 structs.HostLayout
+	name              *byte
+	index             uint32
+	description       *byte
+	sampleSpec        paSampleSpec
+	channelMap        paChannelMap
+	ownerModule       uint32
+	volume            paCVolume
+	mute              int32
+	monitorOfSink     uint32
+	monitorOfSinkName *byte
+	latency           uint64
+	driver            *byte
+	flags             int32
+	proplist          uintptr
 }
 
 type pulseDeviceOps struct {
@@ -73,6 +79,7 @@ type pulseDeviceOps struct {
 	operationGetState func(op uintptr) int32
 	setSubscribeCB    func(c, cb, userdata uintptr)
 	subscribe         func(c uintptr, mask uint32, cb, userdata uintptr) uintptr
+	proplistGets      func(p uintptr, key string) *byte
 	serverInfoCB      uintptr
 	sourceInfoListCB  uintptr
 	subscribeCB       uintptr
@@ -119,7 +126,8 @@ func loadPulseDeviceOps() bool {
 			!register(&pulseDeviceLib.ops.operationUnref, "pa_operation_unref") ||
 			!register(&pulseDeviceLib.ops.operationGetState, "pa_operation_get_state") ||
 			!register(&pulseDeviceLib.ops.setSubscribeCB, "pa_context_set_subscribe_callback") ||
-			!register(&pulseDeviceLib.ops.subscribe, "pa_context_subscribe") {
+			!register(&pulseDeviceLib.ops.subscribe, "pa_context_subscribe") ||
+			!register(&pulseDeviceLib.ops.proplistGets, "pa_proplist_gets") {
 			return
 		}
 		pulseDeviceLib.ops.serverInfoCB = purego.NewCallback(func(_ uintptr, info *paServerInfo, id uintptr) {
@@ -147,7 +155,8 @@ func loadPulseDeviceOps() bool {
 						if desc == "" {
 							desc = name
 						}
-						st.devices = append(st.devices, Device{ID: name, Name: desc})
+						kind := audiokind.Pulse(func(key string) string { return cString(pulseDeviceLib.ops.proplistGets(info.proplist, key)) })
+						st.devices = append(st.devices, Device{ID: name, Name: desc, Kind: kind})
 					}
 				}
 			}

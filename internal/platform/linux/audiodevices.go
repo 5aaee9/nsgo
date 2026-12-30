@@ -16,6 +16,7 @@ import (
 	"github.com/ebitengine/purego"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/platform/audiokind"
 	"github.com/nsgo-dev/nsgo/internal/platform/pcmoutput"
 	"github.com/nsgo-dev/nsgo/internal/syswait"
 )
@@ -70,12 +71,39 @@ type paServerInfo struct {
 	defaultSourceName *byte
 }
 
-// paSinkInfo matches the prefix of C's struct pa_sink_info on Linux.
+// paChannelMap matches C's struct pa_channel_map (132 bytes).
+type paChannelMap struct {
+	_        structs.HostLayout
+	channels uint8
+	_        [3]byte
+	pos      [32]int32
+}
+
+// paCVolume matches C's struct pa_cvolume (132 bytes).
+type paCVolume struct {
+	_        structs.HostLayout
+	channels uint8
+	_        [3]byte
+	values   [32]uint32
+}
+
+// paSinkInfo matches the prefix of C's struct pa_sink_info on Linux through proplist.
 type paSinkInfo struct {
-	_           structs.HostLayout
-	name        *byte
-	index       uint32
-	description *byte
+	_                 structs.HostLayout
+	name              *byte
+	index             uint32
+	description       *byte
+	sampleSpec        paSampleSpec
+	channelMap        paChannelMap
+	ownerModule       uint32
+	volume            paCVolume
+	mute              int32
+	monitorSource     uint32
+	monitorSourceName *byte
+	latency           uint64
+	driver            *byte
+	flags             int32
+	proplist          uintptr
 }
 
 var pulseAudio struct {
@@ -113,6 +141,7 @@ var pulseAudio struct {
 	streamGetLatency        func(s uintptr, rUsec *uint64, negative *int32) int32
 	streamCork              func(s uintptr, b int32, cb, userdata uintptr) uintptr
 	streamFlush             func(s uintptr, cb, userdata uintptr) uintptr
+	proplistGets            func(p uintptr, key string) *byte
 
 	notifyCB   uintptr
 	writeCB    uintptr
@@ -200,7 +229,8 @@ func loadPulseAudio() bool {
 			reg(&pulseAudio.streamWrite, "pa_stream_write") &&
 			reg(&pulseAudio.streamGetLatency, "pa_stream_get_latency") &&
 			reg(&pulseAudio.streamCork, "pa_stream_cork") &&
-			reg(&pulseAudio.streamFlush, "pa_stream_flush")
+			reg(&pulseAudio.streamFlush, "pa_stream_flush") &&
+			reg(&pulseAudio.proplistGets, "pa_proplist_gets")
 		if !ok {
 			return
 		}
@@ -238,7 +268,8 @@ func loadPulseAudio() bool {
 						if desc == "" {
 							desc = name
 						}
-						st.devices = append(st.devices, driver.AudioOutputDevice{ID: name, Name: desc})
+						kind := audiokind.Pulse(func(key string) string { return pulseCString(pulseAudio.proplistGets(info.proplist, key)) })
+						st.devices = append(st.devices, driver.AudioOutputDevice{ID: name, Name: desc, Kind: kind})
 					}
 				}
 			}

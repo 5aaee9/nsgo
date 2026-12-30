@@ -11,6 +11,28 @@ type OutputConfig = core.AudioOutputConfig
 // OutputDevice is an audio output device the system can play to.
 type OutputDevice = core.AudioOutputDevice
 
+// DeviceKind says what sort of device an audio output, or a microphone.Device, is: built in, a phone's earpiece, wired, USB, Bluetooth, a display's or virtual. It is DeviceUnknown where the system does not say, as on the web and iOS.
+type DeviceKind = core.AudioDeviceKind
+
+const (
+	// DeviceUnknown is a device whose system does not say what it is.
+	DeviceUnknown = core.AudioDeviceUnknown
+	// DeviceBuiltIn is the computer's or phone's own microphone or speaker.
+	DeviceBuiltIn = core.AudioDeviceBuiltIn
+	// DeviceEarpiece is a phone's earpiece, the receiver held to the ear.
+	DeviceEarpiece = core.AudioDeviceEarpiece
+	// DeviceWired is a headset, headphones or line plugged into an analog jack.
+	DeviceWired = core.AudioDeviceWired
+	// DeviceUSB is a USB headset, microphone or audio interface.
+	DeviceUSB = core.AudioDeviceUSB
+	// DeviceBluetooth is a Bluetooth headset, speaker or hearing aid.
+	DeviceBluetooth = core.AudioDeviceBluetooth
+	// DeviceDisplay is a display's audio over HDMI or DisplayPort.
+	DeviceDisplay = core.AudioDeviceDisplay
+	// DeviceVirtual is a device made in software, such as a virtual cable, a meeting app's driver or an aggregate of other devices.
+	DeviceVirtual = core.AudioDeviceVirtual
+)
+
 // OutputRoute selects the preferred voice-call audio output route on mobile platforms (iOS and Android).
 type OutputRoute = core.AudioOutputRoute
 

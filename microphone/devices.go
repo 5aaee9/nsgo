@@ -3,6 +3,8 @@ package microphone
 import (
 	"slices"
 	"sync"
+
+	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
 // Device is an input the system records from, such as the built-in microphone, a headset or a USB interface.
@@ -11,9 +13,14 @@ type Device struct {
 	ID string
 	// Name is the device's name as the system shows it, such as "MacBook Pro Microphone".
 	Name string
+	// Kind says what sort of input it is.
+	Kind DeviceKind
 	// Default says the system records from this device when none is named.
 	Default bool
 }
+
+// DeviceKind is audio.DeviceKind, whose constants name its values.
+type DeviceKind = driver.AudioDeviceKind
 
 // Devices lists the inputs the app can record from, the system's default among them, in the system's order. It lists them on macOS, Windows, Linux, Android, the web, and the fake's while nsgotest's fake microphone is connected; elsewhere (including iOS, whose preferred input is session-wide) it lists none, so only the default input records there. Listing needs no permission.
 //

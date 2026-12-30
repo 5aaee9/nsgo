@@ -21,10 +21,27 @@ var ErrAudioRouteUnsupported = driver.ErrAudioRouteUnsupported
 
 // AudioOutputDevice is an audio output device the system can play to: the core's part of audio.OutputDevice, which apps use.
 type AudioOutputDevice struct {
-	ID      string
+	ID string
+	// Name is the device's name as the system shows it.
 	Name    string
+	Kind    AudioDeviceKind
 	Default bool
 }
+
+// AudioDeviceKind is the core's part of audio.DeviceKind, which apps use.
+type AudioDeviceKind = driver.AudioDeviceKind
+
+// The AudioDeviceKind values are audio's Device constants.
+const (
+	AudioDeviceUnknown   = driver.AudioDeviceUnknown
+	AudioDeviceBuiltIn   = driver.AudioDeviceBuiltIn
+	AudioDeviceEarpiece  = driver.AudioDeviceEarpiece
+	AudioDeviceWired     = driver.AudioDeviceWired
+	AudioDeviceUSB       = driver.AudioDeviceUSB
+	AudioDeviceBluetooth = driver.AudioDeviceBluetooth
+	AudioDeviceDisplay   = driver.AudioDeviceDisplay
+	AudioDeviceVirtual   = driver.AudioDeviceVirtual
+)
 
 // AudioOutputRoute selects the preferred voice-call audio output route on mobile platforms: the core's part of audio.OutputRoute, which apps use.
 type AudioOutputRoute uint8
@@ -324,7 +341,7 @@ func fromDriverOutputDevices(in []driver.AudioOutputDevice) []AudioOutputDevice 
 	}
 	out := make([]AudioOutputDevice, len(in))
 	for i, d := range in {
-		out[i] = AudioOutputDevice{ID: d.ID, Name: d.Name, Default: d.Default}
+		out[i] = AudioOutputDevice{ID: d.ID, Name: d.Name, Kind: d.Kind, Default: d.Default}
 	}
 	return out
 }

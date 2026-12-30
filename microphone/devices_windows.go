@@ -8,12 +8,15 @@ import (
 	"sync/atomic"
 	"syscall"
 	"unsafe"
+
+	"github.com/nsgo-dev/nsgo/internal/platform/audiokind"
 )
 
 const (
 	mmDeviceStateActive = 0x00000001
 	stgmRead            = 0
 	vtLPWSTR            = 31
+	vtUI4               = 19
 	sOK                 = 0
 	eNoInterface        = 0x80004002
 )
@@ -24,6 +27,8 @@ var (
 	iidIUnknown            = parseCOMGUID("00000000-0000-0000-C000-000000000046")
 	iidIMMNotificationCli  = parseCOMGUID("7991EEC9-7E89-4D85-8390-6C703CEC60C0")
 	pkeyDeviceFriendlyName = comPropertyKey{fmtid: parseCOMGUID("A45C254E-DF1C-4EFD-8020-67D146A850E0"), pid: 14}
+	pkeyDeviceEnumerator   = comPropertyKey{fmtid: parseCOMGUID("A45C254E-DF1C-4EFD-8020-67D146A850E0"), pid: 24}
+	pkeyEndpointFormFactor = comPropertyKey{fmtid: parseCOMGUID("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E"), pid: 0}
 )
 
 type comPropertyKey struct {
@@ -68,24 +73,41 @@ func readWASAPIDeviceID(dev *wasapiObj) string {
 	return utf16PtrToString(idPtr)
 }
 
-func readWASAPIDeviceName(dev *wasapiObj) string {
+// readWASAPIDeviceInfo reads an endpoint's friendly name and what sort of device it is.
+func readWASAPIDeviceInfo(dev *wasapiObj) (name string, kind DeviceKind) {
 	if dev == nil {
-		return ""
+		return "", kind
 	}
 	var store *wasapiObj
 	if hr := dev.call(4 /*OpenPropertyStore*/, stgmRead, uintptr(unsafe.Pointer(&store))); failedHR(hr) || store == nil {
-		return ""
+		return "", kind
 	}
 	defer store.release()
-	var pv comPropVariant
-	if hr := store.call(5 /*GetValue*/, uintptr(unsafe.Pointer(&pkeyDeviceFriendlyName)), uintptr(unsafe.Pointer(&pv))); failedHR(hr) {
-		return ""
+	get := func(key *comPropertyKey, read func(pv *comPropVariant)) {
+		var pv comPropVariant
+		if hr := store.call(5 /*GetValue*/, uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(&pv))); failedHR(hr) {
+			return
+		}
+		defer propVariantClear.Call(uintptr(unsafe.Pointer(&pv)))
+		read(&pv)
 	}
-	defer propVariantClear.Call(uintptr(unsafe.Pointer(&pv)))
-	if pv.vt != vtLPWSTR || pv.val == nil {
-		return ""
+	text := func(pv *comPropVariant) string {
+		if pv.vt != vtLPWSTR || pv.val == nil {
+			return ""
+		}
+		return utf16PtrToString((*uint16)(pv.val))
 	}
-	return utf16PtrToString((*uint16)(pv.val))
+	var enumerator string
+	var form uint32
+	hasForm := false
+	get(&pkeyDeviceFriendlyName, func(pv *comPropVariant) { name = text(pv) })
+	get(&pkeyDeviceEnumerator, func(pv *comPropVariant) { enumerator = text(pv) })
+	get(&pkeyEndpointFormFactor, func(pv *comPropVariant) {
+		if pv.vt == vtUI4 {
+			form, hasForm = *(*uint32)(unsafe.Pointer(&pv.val)), true
+		}
+	})
+	return name, audiokind.Windows(form, hasForm, enumerator)
 }
 
 // systemDevices lists active Windows capture endpoints through WASAPI IMMDeviceEnumerator.
@@ -149,7 +171,7 @@ func systemDevices() []Device {
 				continue
 			}
 			id := readWASAPIDeviceID(dev)
-			name := readWASAPIDeviceName(dev)
+			name, kind := readWASAPIDeviceInfo(dev)
 			dev.release()
 			if id == "" {
 				continue
@@ -157,7 +179,7 @@ func systemDevices() []Device {
 			if name == "" {
 				name = id
 			}
-			devices = append(devices, Device{ID: id, Name: name, Default: id == defaultID})
+			devices = append(devices, Device{ID: id, Name: name, Kind: kind, Default: id == defaultID})
 		}
 		result <- devices
 	}()

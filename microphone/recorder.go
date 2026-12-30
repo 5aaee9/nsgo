@@ -41,9 +41,10 @@ type command struct {
 
 // reportDevice is a Device as the recorder reports it.
 type reportDevice struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Default bool   `json:"default"`
+	ID      string     `json:"id"`
+	Name    string     `json:"name"`
+	Kind    DeviceKind `json:"kind"`
+	Default bool       `json:"default"`
 }
 
 // report is what the recorder reports: its state, as it connects and as it changes; a recording's start, levels, interruption and end, and the frames it wrote about once a second when it reports no levels; an earlier run's recording; and the answer to an authorize.
@@ -138,7 +139,7 @@ func hear(data []byte) {
 		recorder.supported, recorder.allowed = m.Supported, m.Allowed
 		var devices []Device
 		for _, d := range m.Devices {
-			devices = append(devices, Device{ID: d.ID, Name: d.Name, Default: d.Default})
+			devices = append(devices, Device{ID: d.ID, Name: d.Name, Kind: d.Kind, Default: d.Default})
 		}
 		if !slices.Equal(recorder.devices, devices) {
 			recorder.devices = devices
