@@ -410,6 +410,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     /** Predictive back on a modal sheet or dialog (Android 14+): the root node, panels and settle animator. */
     private Node backModal;
     private boolean backModalFade;
+    /** Whether backModal is itself the panel, which paint draws under the gesture (followModalBack). */
+    private boolean backModalRoot;
     private final ModalBackPreview backModalPreview = new ModalBackPreview();
     private List<View> backModalPanels = Collections.emptyList();
     private float[] backModalBaseY, backModalBaseScaleX, backModalBaseScaleY, backModalBaseAlpha, backModalWritten;
@@ -4434,7 +4436,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private void previewModal(Node m) {
         if (!backState.active || m == null || m.children == null || backScreen != null || backModal != null || backMove != null) return;
         if (!ValueAnimator.areAnimatorsEnabled()) return;
-        List<View> panels = modalBackPanels(m);
+        boolean[] fullBounds = fullBoundsChildren(m);
+        if (ModalBackPreview.movesRoot(m.modal >= 0, coversHost(m.view), fullBounds)) {
+            backModal = m;
+            backModalRoot = true;
+            backModalPreview.reset();
+            applyModalBackPreview(backState.progress);
+            return;
+        }
+        List<View> panels = modalBackPanels(m, fullBounds);
         if (panels.isEmpty()) return;
         backModal = m;
         backModalFade = m.modal == Protocol.MODAL_FADE;
@@ -4457,17 +4467,24 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         applyModalBackPreview(backState.progress);
     }
 
-    private List<View> modalBackPanels(Node m) {
+    private static boolean covers(View child, ViewGroup parent) {
+        return child.getLeft() <= 0 && child.getTop() <= 0
+                && child.getRight() >= parent.getWidth() && child.getBottom() >= parent.getHeight();
+    }
+
+    private static boolean coversHost(View view) {
+        return view.getParent() instanceof ViewGroup && covers(view, (ViewGroup) view.getParent());
+    }
+
+    private static boolean[] fullBoundsChildren(Node m) {
+        boolean[] fullBounds = new boolean[m.children.getChildCount()];
+        for (int i = 0; i < fullBounds.length; i++) fullBounds[i] = covers(m.children.getChildAt(i), m.children);
+        return fullBounds;
+    }
+
+    private static List<View> modalBackPanels(Node m, boolean[] fullBounds) {
         ViewGroup root = m.children;
-        int w = root.getWidth(), h = root.getHeight();
-        if (w <= 0 || h <= 0) return Collections.emptyList();
-        int count = root.getChildCount();
-        boolean[] fullBounds = new boolean[count];
-        for (int i = 0; i < count; i++) {
-            View child = root.getChildAt(i);
-            fullBounds[i] = child.getLeft() <= 0 && child.getTop() <= 0
-                    && child.getRight() >= w && child.getBottom() >= h;
-        }
+        if (root.getWidth() <= 0 || root.getHeight() <= 0) return Collections.emptyList();
         boolean[] flags = ModalBackPreview.panels(fullBounds);
         ArrayList<View> panels = new ArrayList<>();
         for (int i = 0; i < flags.length; i++) {
@@ -4482,7 +4499,34 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         applyModalBackTransform();
     }
 
+    /** Draws l, the look of an overlay that is itself the panel, under the gesture. */
+    private void followModalBack(Node n, Look l) {
+        if (!backModalRoot || n != backModal) return;
+        float scale = backModalPreview.scale(false);
+        l.scaleX *= scale;
+        l.scaleY *= scale;
+        l.opacity *= backModalPreview.alpha();
+    }
+
+    /**
+     * The look a transition of n starts from: once the gesture is over, the
+     * one it left n in, which the transition takes over from its settling.
+     */
+    private Look transitionStart(Node n) {
+        if (backModalRoot && n == backModal && !backState.active) {
+            Look left = n.shown.copy();
+            followModalBack(n, left);
+            n.shown = left;
+            resetModalBack();
+        }
+        return n.shown;
+    }
+
     private void applyModalBackTransform() {
+        if (backModalRoot) {
+            paint(backModal);
+            return;
+        }
         float ty = backModalPreview.translationY(density, backModalFade);
         float scale = backModalPreview.scale(backModalFade);
         float alpha = backModalPreview.alpha();
@@ -4567,7 +4611,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             a.cancel();
         }
         backModalPreview.reset();
-        if (backModal != null) {
+        if (backModalRoot) {
+            backModalRoot = false;
+            paint(backModal);
+        } else if (backModal != null) {
             for (int i = 0, count = backModalPanels.size(); i < count; i++) {
                 View panel = backModalPanels.get(i);
                 panel.setTranslationY(backModalBaseY[i]);
@@ -6674,8 +6721,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
         if (n.shiftX != 0) l.translateX += n.shiftX * density;
         if (n.shiftY != 0) l.translateY += n.shiftY * density;
+        followModalBack(n, l);
         // Whether the opacity moves, for Look.apply to keep the shadows a fade would cut off.
-        boolean fading = n.fading
+        boolean fading = n.fading || (backModalRoot && n == backModal)
                 || (n.keyframer != null && n.keyframer.isRunning() && n.keyframes.fades())
                 || (n.values != null && n.values.has(Animator.PROP_OPACITY))
                 || (n.appear != null && n.appear.property != LayoutTransition.SCALE);
@@ -9973,7 +10021,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             paint(n);
             return;
         }
-        Look from = n.shown;
+        Look from = transitionStart(n);
         n.fading = Look.has(properties, Protocol.TRANSITION_OPACITY) && from.opacity != look.opacity;
         float depth = n.background.platformDepth(view);
         n.shown = Look.mix(from, look, 0, properties, depth);

@@ -7,7 +7,8 @@ package dev.oneo.nsgo;
  * bottom edge, and dims by {@link #DIM}. A fade presentation (a centered card,
  * {@link Protocol#MODAL_FADE}) travels {@link #FADE_TRAVEL} as far and does
  * not shrink. The full-bounds backdrop behind the panel stays fixed
- * ({@link #panels}).
+ * ({@link #panels}). An overlay that is itself the panel, as a popover or a
+ * menu is, shrinks and dims in place ({@link #movesRoot}).
  *
  * <p>Plain Java without Android types so host JVM tests verify every case.
  */
@@ -62,6 +63,16 @@ final class ModalBackPreview {
     /** The panel's alpha multiplier under this follow. */
     float alpha() {
         return 1f - DIM * eased;
+    }
+
+    /**
+     * Whether the preview transforms the root itself, whose background,
+     * border and shadow are the panel's, rather than its children: an overlay
+     * ({@code modal} false) smaller than its host, unless a full-bounds
+     * backdrop comes before its panel as in a sheet held to a frame.
+     */
+    static boolean movesRoot(boolean modal, boolean coversHost, boolean[] fullBounds) {
+        return !modal && !coversHost && !(fullBounds.length > 1 && fullBounds[0]);
     }
 
     /**

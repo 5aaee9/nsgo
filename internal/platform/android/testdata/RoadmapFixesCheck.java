@@ -116,6 +116,14 @@ public final class RoadmapFixesCheck {
                 "lone full-bounds child does not move");
         check(Arrays.equals(ModalBackPreview.panels(new boolean[]{false}), new boolean[]{true}),
                 "single card moves card");
+
+        // An overlay that is itself the panel moves whole.
+        check(ModalBackPreview.movesRoot(false, false, new boolean[]{false, false}), "menu moves whole");
+        check(ModalBackPreview.movesRoot(false, false, new boolean[]{true}), "popover filled by one child moves whole");
+        check(!ModalBackPreview.movesRoot(false, false, new boolean[]{true, false}), "sheet held to a frame keeps its backdrop");
+        check(!ModalBackPreview.movesRoot(false, true, new boolean[]{true, false}), "sheet keeps its backdrop");
+        check(!ModalBackPreview.movesRoot(false, true, new boolean[]{false}), "full-size layer moves its card");
+        check(!ModalBackPreview.movesRoot(true, false, new boolean[]{false}), "modal moves its card");
     }
 
     private static void checkNavDepth() {
