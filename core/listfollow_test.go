@@ -17,6 +17,47 @@ func listScrollItems(b *driver.MountBatch, id NodeID) []driver.MountItem {
 	return out
 }
 
+func TestListScrollToEndRetargetsOnAppend(t *testing.T) {
+	const viewport, rowHeight = 600, 50
+	var count *Signal[int]
+	var ref Ref
+	h := newHost(t, Size{Width: 400, Height: viewport}, func(cx *Scope) Node {
+		count = NewSignal(cx, 20)
+		return List{
+			Ref:                            &ref,
+			TestID:                         "list",
+			Style:                          Style{FlexGrow: 1},
+			EstimatedSize:                  rowHeight,
+			MaintainVisibleContentPosition: &VisibleContentPosition{AutoscrollToBottomThreshold: 8},
+			Count:                          count.Get,
+			Key:                            func(i int) any { return i },
+			Row: func(*Scope, ListRow) Node {
+				return View{Style: Style{Height: Pt(rowHeight)}}
+			},
+		}
+	})
+	h.commit()
+	list := h.find("list")
+	platform := animatedScroller{frames: 10, curve: func(progress float64) float64 { return progress }}
+	ref.ScrollToEnd(true)
+	for rows := 20; rows <= 22; rows++ {
+		count.Set(rows)
+		batch := h.commit()
+		end := Points(rows*rowHeight - viewport)
+		cmds := listScrollItems(batch, list.id)
+		if len(cmds) != 1 || cmds[0].Kind != driver.ItemScrollTo || !cmds[0].Animated || cmds[0].Point.Y != end {
+			t.Fatalf("%d rows: got %+v, want animated ScrollTo %v", rows, cmds, end)
+		}
+		platform.apply(batch, list.id, end)
+		platform.step(h, list.id)
+	}
+	h.tree.Dispatch(driver.Event{Kind: driver.EventScrollDragStart, ID: list.id, Point: Point{Y: platform.offset}, Count: platform.applied})
+	count.Set(23)
+	if cmds := listScrollItems(h.commit(), list.id); len(cmds) != 0 {
+		t.Fatalf("append during drag sent %+v", cmds)
+	}
+}
+
 // A non-inverted list with AnimateFollowEnd follows small increments
 // immediately, animates jumps >= 25% of the viewport (even when a newly
 // appended row starts at a smaller EstimatedSize and measures >= 25% in the

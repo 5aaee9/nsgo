@@ -565,15 +565,20 @@ func (s *listState) spliceKept(at, removed, inserted int, kept keptIndex) {
 	}
 	// Rows replaced or moved: the lookahead starts over. A pure append at
 	// the end leaves the rows it named where they were.
-	if removed != 0 || at != s.count {
+	appending := at == s.count
+	if !appending {
 		s.hasPrefetched = false
+	}
+	// An animated ScrollToEnd may still be outside the follow threshold.
+	// Keep its pin so followPin retargets the platform to the new end.
+	if p := s.pin; p != nil && !(appending && p.end && p.animating) {
+		s.pin = nil
 	}
 	newDataset := removed == s.count && kept.count == 0
 	if newDataset {
 		s.resetDynamicResize()
 	}
 	replaced := s.endAligned && newDataset && inserted > 0
-	s.pin = nil
 	s.spliceRow = 0
 	// The first visible item that kept its place among its neighbors, and
 	// where it is in the viewport. Lists that are no chat, resting at
