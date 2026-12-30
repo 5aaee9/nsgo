@@ -164,6 +164,16 @@ func (v *view) openEditMenu(bounds driver.Bounds, actions driver.EditAction, cus
 	if sh := v.surface.enclosingSheet(v); sh != nil {
 		coordRoot = sh.native
 	}
+	// bounds are where the editor is laid out. A layout animation, such as the keyboard bringing up a composer, may still be moving it there, and UIKit moves the menu along with it.
+	for n := v.native; n != 0 && n != coordRoot; n = n.Send(selSuperview) {
+		if a := views[n]; a != nil && a.native == n {
+			if m := v.surface.motions[a]; m != nil && m.Frame != nil {
+				to := m.Frame.Target().Origin
+				surfRect.Origin.X -= float64(to.X - a.frame.Origin.X)
+				surfRect.Origin.Y -= float64(to.Y - a.frame.Origin.Y)
+			}
+		}
+	}
 	rect := objc.Send[apple.CGRect](in.field, sel("convertRect:fromView:"), surfRect, coordRoot)
 	in.editMenuGen++
 	in.editMenu, in.editMenuCustom = actions, custom
