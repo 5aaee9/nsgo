@@ -3,7 +3,6 @@
 package microphone
 
 import (
-	"bytes"
 	"fmt"
 	"structs"
 	"sync"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/ebitengine/purego"
 
+	"github.com/nsgo-dev/nsgo/internal/platform/coreaudio"
 	"github.com/nsgo-dev/nsgo/internal/platform/privacy"
 )
 
@@ -31,10 +31,6 @@ const (
 	kAudioHardwarePropertyDevices            = 0x64657623 // 'dev#'
 	kAudioHardwarePropertyDefaultInputDevice = 0x64496E20 // 'dIn '
 	kAudioObjectPropertyScopeGlobal          = 0x676C6F62 // 'glob'
-	kAudioDevicePropertyScopeInput           = 0x696E7074 // 'inpt'
-	kAudioDevicePropertyStreams              = 0x73746D23 // 'stm#'
-	kAudioDevicePropertyDeviceUID            = 0x75696420 // 'uid '
-	kAudioObjectPropertyName                 = 0x6C6E616D // 'lnam'
 	kAudioQueuePropertyCurrentDevice         = 0x61716364 // 'aqcd'
 	kCFStringEncodingUTF8                    = 0x08000100
 )
@@ -47,12 +43,10 @@ type propertyAddress struct {
 	element  uint32
 }
 
-// coreAudio is the HAL, which lists the inputs and tells when they change, and the CoreFoundation strings its UIDs and names are.
+// coreAudio is the HAL, which tells when the inputs change, the input queue's choice of device, and the CoreFoundation strings its UIDs are.
 var coreAudio struct {
 	once         sync.Once
 	err          error
-	size         func(object uint32, address *propertyAddress, qualifierSize uint32, qualifier unsafe.Pointer, size *uint32) int32
-	get          func(object uint32, address *propertyAddress, qualifierSize uint32, qualifier unsafe.Pointer, size *uint32, data unsafe.Pointer) int32
 	addListener  func(object uint32, address *propertyAddress, listener, client uintptr) int32
 	setQueue     func(queue uintptr, property uint32, data unsafe.Pointer, size uint32) int32
 	newString    func(allocator uintptr, text *byte, encoding uint32) uintptr
@@ -79,8 +73,6 @@ func loadCoreAudio() error {
 			coreAudio.err = err
 			return
 		}
-		purego.RegisterLibFunc(&coreAudio.size, hal, "AudioObjectGetPropertyDataSize")
-		purego.RegisterLibFunc(&coreAudio.get, hal, "AudioObjectGetPropertyData")
 		purego.RegisterLibFunc(&coreAudio.addListener, hal, "AudioObjectAddPropertyListener")
 		purego.RegisterLibFunc(&coreAudio.setQueue, toolbox, "AudioQueueSetProperty")
 		purego.RegisterLibFunc(&coreAudio.newString, cf, "CFStringCreateWithCString")
@@ -92,52 +84,13 @@ func loadCoreAudio() error {
 	return coreAudio.err
 }
 
-// systemDevices lists the HAL's devices that have an input stream.
+// systemDevices lists the HAL's inputs.
 func systemDevices() []Device {
-	if loadCoreAudio() != nil {
-		return nil
-	}
-	all := &propertyAddress{selector: kAudioHardwarePropertyDevices, scope: kAudioObjectPropertyScopeGlobal}
-	var size uint32
-	if coreAudio.size(kAudioObjectSystemObject, all, 0, nil, &size) != 0 || size == 0 {
-		return nil
-	}
-	ids := make([]uint32, size/4)
-	if coreAudio.get(kAudioObjectSystemObject, all, 0, nil, &size, unsafe.Pointer(&ids[0])) != 0 {
-		return nil
-	}
-	ids = ids[:size/4]
-	var defaultID uint32
-	size = 4
-	coreAudio.get(kAudioObjectSystemObject, &propertyAddress{selector: kAudioHardwarePropertyDefaultInputDevice, scope: kAudioObjectPropertyScopeGlobal}, 0, nil, &size, unsafe.Pointer(&defaultID))
 	var devices []Device
-	for _, id := range ids {
-		var streams uint32
-		if coreAudio.size(id, &propertyAddress{selector: kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput}, 0, nil, &streams) != 0 || streams == 0 {
-			continue
-		}
-		uid := deviceString(id, kAudioDevicePropertyDeviceUID)
-		if uid == "" {
-			continue
-		}
-		devices = append(devices, Device{ID: uid, Name: deviceString(id, kAudioObjectPropertyName), Default: id == defaultID})
+	for _, d := range coreaudio.Devices(true) {
+		devices = append(devices, Device{ID: d.UID, Name: d.Name, Kind: d.Kind, Default: d.Default})
 	}
 	return devices
-}
-
-// deviceString reads a device's CFString property, "" when it has none.
-func deviceString(id, selector uint32) string {
-	var text uintptr
-	size := uint32(unsafe.Sizeof(text))
-	if coreAudio.get(id, &propertyAddress{selector: selector, scope: kAudioObjectPropertyScopeGlobal}, 0, nil, &size, unsafe.Pointer(&text)) != 0 || text == 0 {
-		return ""
-	}
-	defer coreAudio.release(text)
-	buffer := make([]byte, coreAudio.stringMax(coreAudio.stringLength(text), kCFStringEncodingUTF8)+1)
-	if !coreAudio.copyString(text, &buffer[0], len(buffer), kCFStringEncodingUTF8) {
-		return ""
-	}
-	return string(buffer[:bytes.IndexByte(buffer, 0)])
 }
 
 // useDevice points an input queue that has not started at the device whose UID is uid.

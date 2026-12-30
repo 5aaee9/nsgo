@@ -11,6 +11,7 @@ import (
 	"github.com/ebitengine/purego/objc"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/platform/coreaudio"
 )
 
 type macAudioRouteWatcher struct {
@@ -163,7 +164,7 @@ func (a *Audio) applyEngineOutputDevice(uid string) {
 	var devID uint32
 	if uid == "" {
 		devID = macDefaultOutputDevice()
-	} else if id, ok := macOutputDeviceID(uid); ok {
+	} else if id, ok := coreaudio.Find(uid, false); ok {
 		devID = id
 	}
 	if devID != 0 {
