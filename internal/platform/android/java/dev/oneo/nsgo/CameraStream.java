@@ -145,6 +145,9 @@ final class CameraStream {
     private final Object permLock = new Object();
     private final List<PendingPermission> pendingPermissionStarts = new ArrayList<>();
     private boolean permissionRequested;
+    private final Object cameraThreadLock = new Object();
+    private HandlerThread cameraThread;
+    private Handler cameraHandler;
     private volatile boolean closed;
 
     CameraStream(Context context, Supplier<Activity> activitySupplier, Writer out) {
@@ -231,6 +234,30 @@ final class CameraStream {
         streams.clear();
         for (ActiveStream s : all) {
             s.close(false, ERR_OK, "");
+        }
+        HandlerThread t;
+        Handler h;
+        synchronized (cameraThreadLock) {
+            t = cameraThread;
+            h = cameraHandler;
+            cameraThread = null;
+            cameraHandler = null;
+        }
+        if (h != null && t != null) {
+            h.post(t::quitSafely);
+        } else if (t != null) {
+            t.quitSafely();
+        }
+    }
+
+    private Handler ensureCameraHandler() {
+        synchronized (cameraThreadLock) {
+            if (cameraHandler == null) {
+                cameraThread = new HandlerThread("nsgo-camera");
+                cameraThread.start();
+                cameraHandler = new Handler(cameraThread.getLooper());
+            }
+            return cameraHandler;
         }
     }
 
@@ -638,8 +665,7 @@ final class CameraStream {
         final AtomicBoolean ended = new AtomicBoolean(false);
         final AtomicBoolean startedSent = new AtomicBoolean(false);
 
-        HandlerThread thread;
-        Handler handler;
+        volatile Handler handler;
         CameraDevice device;
         CameraCaptureSession session;
         ImageReader reader;
@@ -657,16 +683,24 @@ final class CameraStream {
         }
 
         void open(CameraManager mgr) {
-            thread = new HandlerThread("nsgo-camera-" + streamID);
-            thread.start();
-            handler = new Handler(thread.getLooper());
+            // Serialize open and close on one shared HandlerThread so switching cameras
+            // always closes the previous CameraDevice before opening the next one.
+            Handler h = ensureCameraHandler();
+            handler = h;
+            h.post(() -> openOnCameraThread(mgr));
+        }
+
+        private void openOnCameraThread(CameraManager mgr) {
+            if (ended.get() || closed) {
+                return;
+            }
             reader = ImageReader.newInstance(size.getWidth(), size.getHeight(), ImageFormat.YUV_420_888, 3);
             reader.setOnImageAvailableListener(this::onImageAvailable, handler);
             try {
                 mgr.openCamera(cameraID, new CameraDevice.StateCallback() {
                     @Override
                     public void onOpened(CameraDevice d) {
-                        if (ended.get()) {
+                        if (ended.get() || closed) {
                             d.close();
                             return;
                         }
@@ -677,13 +711,17 @@ final class CameraStream {
                     @Override
                     public void onDisconnected(CameraDevice d) {
                         d.close();
-                        failOrInterrupt(ERR_INTERRUPTED, "camera disconnected");
+                        if (!ended.get()) {
+                            failOrInterrupt(ERR_INTERRUPTED, "camera disconnected");
+                        }
                     }
 
                     @Override
                     public void onError(CameraDevice d, int error) {
                         d.close();
-                        failOrInterrupt(ERR_INTERRUPTED, "camera device error (" + error + ")");
+                        if (!ended.get()) {
+                            failOrInterrupt(ERR_INTERRUPTED, "camera device error (" + error + ")");
+                        }
                     }
                 }, handler);
             } catch (CameraAccessException | SecurityException | IllegalArgumentException e) {
@@ -781,41 +819,28 @@ final class CameraStream {
             }
         }
 
+        private void closeResources() {
+            if (session != null) {
+                try { session.close(); } catch (Throwable ignored) {}
+                session = null;
+            }
+            if (device != null) {
+                try { device.close(); } catch (Throwable ignored) {}
+                device = null;
+            }
+            if (reader != null) {
+                try { reader.close(); } catch (Throwable ignored) {}
+                reader = null;
+            }
+        }
+
         void close(boolean reportEnded, int errCode, String msg) {
             if (!ended.compareAndSet(false, true)) return;
             Handler h = handler;
-            HandlerThread t = thread;
             if (h != null) {
-                h.post(() -> {
-                    if (session != null) {
-                        try { session.close(); } catch (Throwable ignored) {}
-                        session = null;
-                    }
-                    if (device != null) {
-                        try { device.close(); } catch (Throwable ignored) {}
-                        device = null;
-                    }
-                    if (reader != null) {
-                        try { reader.close(); } catch (Throwable ignored) {}
-                        reader = null;
-                    }
-                    if (t != null) {
-                        t.quitSafely();
-                    }
-                });
+                h.post(this::closeResources);
             } else {
-                if (session != null) {
-                    try { session.close(); } catch (Throwable ignored) {}
-                    session = null;
-                }
-                if (device != null) {
-                    try { device.close(); } catch (Throwable ignored) {}
-                    device = null;
-                }
-                if (reader != null) {
-                    try { reader.close(); } catch (Throwable ignored) {}
-                    reader = null;
-                }
+                closeResources();
             }
             if (reportEnded) {
                 sendEnded(streamID, errCode, msg);
