@@ -407,7 +407,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private android.view.ViewOutlineProvider backOutline;
     private boolean backClip;
     private float backCorner;
-    private float backBase, backBelowBase, backAt;
+    private float backBase, backBaseY, backBelowBase, backAt;
     private Node backScreen, backBelow;
     private int backBelowVisibility;
     private ValueAnimator backMove;
@@ -4244,19 +4244,19 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      * layers it previews (ITEM_BACK_PREVIEW), or drives a custom OnProgress
      * handler when ITEM_BACK_PREVIEW names no views.
      */
-    void backStarted(float progress, boolean fromRight) {
+    void backStarted(float progress, boolean fromRight, float y) {
         if (!inputGate.allowInput()) return;
         // The settling animator still owns the preview until its end listener
         // restores the views and reports any completed pop to the engine.
         if (backMove != null) backMove.end();
         cancelModalBack();
-        backState.start(progress, fromRight, this::emitBackEvent);
+        backState.start(progress, fromRight, y, System.nanoTime(), this::emitBackEvent);
     }
 
-    void backProgressed(float progress) {
+    void backProgressed(float progress, float y) {
         if (!inputGate.allowInput()) return;
-        if (!backState.move(progress, backScreen != null || backModal != null, this::emitBackEvent)) return;
-        if (backScreen != null) placeBack(backDrag(backState.progress));
+        if (!backState.move(progress, y, System.nanoTime(), backScreen != null || backModal != null, this::emitBackEvent)) return;
+        if (backScreen != null) placeBack(backDrag(backState.drag()));
         else if (backModal != null) applyModalBackPreview(backState.progress);
     }
 
@@ -4308,6 +4308,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         backScrim = scrim;
         if (scrim != null) backScrimAlpha = scrim.view.getAlpha();
         backOutline = n.view.getOutlineProvider();
+        backBaseY = n.view.getTranslationY();
         backClip = n.view.getClipToOutline();
         n.view.setOutlineProvider(new android.view.ViewOutlineProvider() {
             @Override
@@ -4316,7 +4317,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             }
         });
         n.view.setClipToOutline(true);
-        placeBack(backDrag(backState.progress));
+        placeBack(backDrag(backState.drag()));
     }
 
     /** Answers backStarted with screen n, or null when back goes elsewhere first. */
@@ -4345,7 +4346,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             below.view.setVisibility(VISIBLE);
             visibilityChanged();
         }
-        placeBack(backDrag(backState.progress));
+        placeBack(backDrag(backState.drag()));
     }
 
     /**
@@ -4388,6 +4389,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         v.setScaleX(1 - 0.1f * t);
         v.setScaleY(1 - 0.1f * t);
         v.setTranslationX(backBase + t * lean);
+        v.setTranslationY(backBaseY + backState.offsetY(v.getHeight(), density, t));
         backCorner = 32 * density * t;
         v.invalidateOutline();
         backBelow.view.setTranslationX(backBelowBase * (1 - t));
@@ -4419,8 +4421,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         Node scrim = backScrim;
         float scrimFrom = scrim != null ? scrim.view.getAlpha() : 0;
         ValueAnimator a = ValueAnimator.ofFloat(0, 1);
-        a.setDuration(pop ? 200 : Math.round(200 * Math.max(at, 0.2f)));
-        a.setInterpolator(new DecelerateInterpolator(1.5f));
+        configureBackSettle(a, pop);
         a.addUpdateListener(x -> {
             float k = (float) x.getAnimatedValue();
             if (pop) {
@@ -4441,6 +4442,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 backScreen = backBelow = backScrim = null;
                 backLayers = false;
                 v.setTranslationX(base);
+                v.setTranslationY(backBaseY);
                 v.setScaleX(1);
                 v.setScaleY(1);
                 v.setAlpha(1);
@@ -4476,6 +4478,16 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         paint(n);
     }
 
+    private void configureBackSettle(ValueAnimator a, boolean pop) {
+        if (pop) {
+            a.setDuration(backState.finishMillis(System.nanoTime()));
+            a.setInterpolator(new DecelerateInterpolator(1.5f));
+        } else {
+            a.setDuration(200);
+            a.setInterpolator(BackProgress::snapBack);
+        }
+    }
+
     /** Ends the gesture's motion: off, reporting the back, or back in place. */
     private void settleBack(boolean pop) {
         if (backLayers) {
@@ -4486,8 +4498,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         float base = backBase, belowBase = backBelowBase;
         int belowVisibility = backBelowVisibility;
         ValueAnimator a = ValueAnimator.ofFloat(backAt, pop ? 1 : 0);
-        a.setDuration(Math.round((pop ? 300 : 200) * Math.max(Math.abs((pop ? 1 : 0) - backAt), 0.2f)));
-        a.setInterpolator(new DecelerateInterpolator(1.5f));
+        configureBackSettle(a, pop);
         a.addUpdateListener(x -> placeBack((float) x.getAnimatedValue()));
         a.addListener(new android.animation.AnimatorListenerAdapter() {
             @Override
@@ -6706,6 +6717,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 int uncovered = in.readInt(), scrim = in.readInt();
                 int modalId = engine != null && engine.hasFeature(Protocol.FEAT_MODAL_BACK_PREVIEW)
                         ? in.readInt() : 0;
+                if (!ValueAnimator.areAnimatorsEnabled() || reduceMotion()) break;
                 if (uncovered != 0) {
                     previewLayers(n, nodes.get(uncovered), scrim != 0 ? nodes.get(scrim) : null);
                 } else if (n != null) {

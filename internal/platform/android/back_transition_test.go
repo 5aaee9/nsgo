@@ -8,6 +8,38 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/testhost"
 )
 
+func TestBackMotion(t *testing.T) {
+	testhost.RequireSource(t)
+	runJava(t, "BackMotionCheck", `package dev.oneo.nsgo;
+class BackMotionCheck {
+    public static void main(String[] args) {
+        BackProgress b = new BackProgress();
+        BackProgress.Sink sink = (kind, edge, phase, p) -> {};
+        b.start(0, false, 100, 0, sink);
+        if (b.drag() != 0 || b.finishMillis(0) != 200) throw new AssertionError("start");
+        b.move(0.5f, 900, 16_000_000, true, sink);
+        if (b.drag() <= 0.5f || b.drag() >= 1) throw new AssertionError("ease");
+        if (b.offsetY(800, 2, 0.5f) != 12 || b.offsetY(120, 2, 1) != 0) throw new AssertionError("inset");
+        if (b.finishMillis(20_000_000) != 120 || b.finishMillis(120_000_000) <= 120)
+            throw new AssertionError("flick must expire on hold");
+        b.move(0.4f, -700, 32_000_000, true, sink);
+        if (b.offsetY(800, 2, 1) != -24 || b.finishMillis(32_000_000) <= 120)
+            throw new AssertionError("reversal");
+        b.start(1, true, 0, 40_000_000, sink);
+        if (b.drag() != 1 || b.offsetY(800, 2, 1) != 0) throw new AssertionError("stale offset");
+        float last = BackProgress.snapBack(0);
+        if (last != 0) throw new AssertionError("spring start");
+        for (int i = 1; i <= 100; i++) {
+            float next = BackProgress.snapBack(i / 100f);
+            if (!(last <= next && next <= 1)) throw new AssertionError("overshoot");
+            last = next;
+        }
+        if (last != 1) throw new AssertionError("spring end");
+        System.out.println("ok");
+    }
+}`, "BackProgress.java", "Protocol.java")
+}
+
 // Run the preview handoff from NsgoView on the JVM, up to the point where
 // the layer preview installs its Android outline. Ending a cancelled animator
 // can write its old target over a newer style.

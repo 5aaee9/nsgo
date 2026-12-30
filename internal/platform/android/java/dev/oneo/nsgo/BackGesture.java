@@ -17,12 +17,12 @@ final class BackGesture implements OnBackAnimationCallback {
 
     @Override
     public void onBackStarted(BackEvent event) {
-        view.backStarted(event.getProgress(), event.getSwipeEdge() == BackEvent.EDGE_RIGHT);
+        view.backStarted(event.getProgress(), event.getSwipeEdge() == BackEvent.EDGE_RIGHT, event.getTouchY());
     }
 
     @Override
     public void onBackProgressed(BackEvent event) {
-        view.backProgressed(event.getProgress());
+        view.backProgressed(event.getProgress(), event.getTouchY());
     }
 
     @Override
