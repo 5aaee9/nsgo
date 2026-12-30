@@ -396,18 +396,14 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      * progress, the screen following it and the one it uncovers, their
      * translations and visibility before it, how far off the screen is and
      * the animation settling it. backLayers says the two are views of the
-     * app's own stack (BackOptions.Preview), which follow the gesture whole.
+     * app's own stack (BackOptions.Preview).
      */
     private final BackProgress backState = new BackProgress();
     private boolean backLayers;
     /** The scrim over the uncovered layer, which fades with the gesture, and its opacity before it. */
     private Node backScrim;
     private float backScrimAlpha;
-    /** The moving layer's outline before a back gesture of the app's own layers rounded it. */
-    private android.view.ViewOutlineProvider backOutline;
-    private boolean backClip;
-    private float backCorner;
-    private float backBase, backBaseY, backBelowBase, backAt;
+    private float backBase, backBelowBase, backAt;
     private Node backScreen, backBelow;
     private int backBelowVisibility;
     private ValueAnimator backMove;
@@ -4244,19 +4240,19 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      * layers it previews (ITEM_BACK_PREVIEW), or drives a custom OnProgress
      * handler when ITEM_BACK_PREVIEW names no views.
      */
-    void backStarted(float progress, boolean fromRight, float y) {
+    void backStarted(float progress, boolean fromRight) {
         if (!inputGate.allowInput()) return;
         // The settling animator still owns the preview until its end listener
         // restores the views and reports any completed pop to the engine.
         if (backMove != null) backMove.end();
         cancelModalBack();
-        backState.start(progress, fromRight, y, System.nanoTime(), this::emitBackEvent);
+        backState.start(progress, fromRight, System.nanoTime(), this::emitBackEvent);
     }
 
-    void backProgressed(float progress, float y) {
+    void backProgressed(float progress) {
         if (!inputGate.allowInput()) return;
-        if (!backState.move(progress, y, System.nanoTime(), backScreen != null || backModal != null, this::emitBackEvent)) return;
-        if (backScreen != null) placeBack(backDrag(backState.drag()));
+        if (!backState.move(progress, System.nanoTime(), backScreen != null || backModal != null, this::emitBackEvent)) return;
+        if (backScreen != null) placeBack(backState.slideFraction());
         else if (backModal != null) applyModalBackPreview(backState.progress);
     }
 
@@ -4286,43 +4282,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
     }
 
-    /** How far off its screen the gesture's progress moves: part of the way, as Android's own does; the app's own layers take it whole (placeLayers). */
-    private float backDrag(float progress) {
-        return backLayers ? progress : progress * 0.4f;
-    }
-
-    /**
-     * Answers backStarted with the app's own layer n and the one below it,
-     * which slides from where it lies back to its place as n goes.
-     */
     private void previewLayers(Node n, Node below, Node scrim) {
-        if (!backState.active || n == null || below == null || backScreen != null || backMove != null) return;
-        settleStyle(n);
-        settleStyle(below);
-        settleStyle(scrim);
-        backLayers = true;
-        backScreen = n;
-        backBelow = below;
-        backBase = n.view.getTranslationX();
-        backBelowBase = below.view.getTranslationX();
-        backScrim = scrim;
-        if (scrim != null) backScrimAlpha = scrim.view.getAlpha();
-        backOutline = n.view.getOutlineProvider();
-        backBaseY = n.view.getTranslationY();
-        backClip = n.view.getClipToOutline();
-        n.view.setOutlineProvider(new android.view.ViewOutlineProvider() {
-            @Override
-            public void getOutline(View v, android.graphics.Outline outline) {
-                outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), backCorner);
-            }
-        });
-        n.view.setClipToOutline(true);
-        placeBack(backDrag(backState.drag()));
+        if (below != null) beginBackSlide(n, below, scrim, true);
     }
 
     /** Answers backStarted with screen n, or null when back goes elsewhere first. */
     private void previewBack(Node n) {
-        if (!backState.active || n == null || n.view.getParent() == null || backScreen != null || backMove != null) return;
+        if (n == null || n.view.getParent() == null) return;
         ViewGroup up = (ViewGroup) n.view.getParent();
         Node below = null;
         for (int i = up.indexOfChild(n.view) - 1; i >= 0 && below == null; i--) {
@@ -4335,18 +4301,29 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 }
             }
         }
+        beginBackSlide(n, below, null, false);
+    }
+
+    private void beginBackSlide(Node n, Node below, Node scrim, boolean layers) {
+        if (!backState.active || n == null || backScreen != null || backMove != null) return;
         settleStyle(n);
         settleStyle(below);
+        settleStyle(scrim);
+        backLayers = layers;
         backScreen = n;
         backBelow = below;
+        backScrim = scrim;
         backBase = n.view.getTranslationX();
+        if (scrim != null) backScrimAlpha = scrim.view.getAlpha();
         if (below != null) {
             backBelowBase = below.view.getTranslationX();
-            backBelowVisibility = below.view.getVisibility();
-            below.view.setVisibility(VISIBLE);
-            visibilityChanged();
+            if (!layers) {
+                backBelowVisibility = below.view.getVisibility();
+                below.view.setVisibility(VISIBLE);
+                visibilityChanged();
+            }
         }
-        placeBack(backDrag(backState.drag()));
+        placeBack(backState.slideFraction());
     }
 
     /**
@@ -4358,115 +4335,20 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (n != null && n.animator != null && n.animator.isStarted()) n.animator.end();
     }
 
-    /** Moves the screen a fraction t of the way off, and the one below from a quarter of the way in. */
     private void placeBack(float t) {
         backAt = t;
-        if (backLayers) {
-            placeLayers(t);
-            return;
-        }
-        float w = backScreen.view.getWidth();
-        if (getLayoutDirection() == LAYOUT_DIRECTION_RTL) w = -w;
-        backScreen.view.setTranslationX(backBase + t * w);
+        float width = backScreen.view.getWidth();
+        if (getLayoutDirection() == LAYOUT_DIRECTION_RTL) width = -width;
+        backScreen.view.setTranslationX(backBase + t * width);
         if (backScreen.background != null) backScreen.background.resetApplied();
         if (backBelow != null) {
-            backBelow.view.setTranslationX(backBelowBase - (1 - t) * w * 0.25f);
+            // App layers already include their covered offset. NavStack hides its previous page at rest.
+            float x = backLayers ? backBelowBase * (1 - t) : backBelowBase - (1 - t) * width * 0.25f;
+            backBelow.view.setTranslationX(x);
             if (backBelow.background != null) backBelow.background.resetApplied();
         }
-        if (backScreen.view.getParent() instanceof View) ((View) backScreen.view.getParent()).invalidate();
-    }
-
-    /**
-     * Places the app's own layers a fraction t into a back gesture, as
-     * Android's predictive back draws a page going back: the layer shrinks
-     * to 90%, its corners round to 32dp and it leans away from the edge the
-     * gesture comes from, by a twentieth of its width less 8dp, over the
-     * layer below, which comes back from where it lies to its place.
-     */
-    private void placeLayers(float t) {
-        View v = backScreen.view;
-        float lean = backLean(v);
-        v.setScaleX(1 - 0.1f * t);
-        v.setScaleY(1 - 0.1f * t);
-        v.setTranslationX(backBase + t * lean);
-        v.setTranslationY(backBaseY + backState.offsetY(v.getHeight(), density, t));
-        backCorner = 32 * density * t;
-        v.invalidateOutline();
-        backBelow.view.setTranslationX(backBelowBase * (1 - t));
         if (backScrim != null) backScrim.view.setAlpha(backScrimAlpha * (1 - t));
-    }
-
-    /** How far layer v leans in a back gesture, away from the edge it comes from. */
-    private float backLean(View v) {
-        float reach = Math.max(v.getWidth() / 20f - 8 * density, 0);
-        return backState.fromRight ? -reach : reach;
-    }
-
-    /**
-     * Ends a back gesture of the app's own layers: back in place, or, as
-     * Android's own pages go, the layer goes on from where the gesture left
-     * it, shrinking a little more and leaning on as it fades out, the one
-     * below settles in place, and the app hears back, which takes the layer
-     * away. Either way the layer gets its own look and outline again; a
-     * cancelled gesture gives the one below and the scrim theirs too, and a
-     * finished one leaves them where it put them until the app restyles them.
-     */
-    private void settleLayers(boolean pop) {
-        Node screen = backScreen, below = backBelow;
-        View v = screen.view;
-        float base = backBase;
-        float from = v.getTranslationX(), belowFrom = below.view.getTranslationX(), scale = v.getScaleX();
-        float lean = backLean(v);
-        float at = backAt;
-        Node scrim = backScrim;
-        float scrimFrom = scrim != null ? scrim.view.getAlpha() : 0;
-        ValueAnimator a = ValueAnimator.ofFloat(0, 1);
-        configureBackSettle(a, pop);
-        a.addUpdateListener(x -> {
-            float k = (float) x.getAnimatedValue();
-            if (pop) {
-                v.setScaleX(scale - 0.05f * k);
-                v.setScaleY(scale - 0.05f * k);
-                v.setTranslationX(from + lean * k);
-                v.setAlpha(1 - k);
-                below.view.setTranslationX(belowFrom * (1 - k));
-                if (scrim != null) scrim.view.setAlpha(scrimFrom * (1 - k));
-            } else {
-                placeLayers(at * (1 - k));
-            }
-        });
-        a.addListener(new android.animation.AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(android.animation.Animator animation) {
-                backMove = null;
-                backScreen = backBelow = backScrim = null;
-                backLayers = false;
-                v.setTranslationX(base);
-                v.setTranslationY(backBaseY);
-                v.setScaleX(1);
-                v.setScaleY(1);
-                v.setAlpha(1);
-                v.setOutlineProvider(backOutline);
-                v.setClipToOutline(backClip);
-                backOutline = null;
-                restoreLook(screen);
-                if (pop) {
-                    // Look.apply skips what it applied before, so the
-                    // engine's next look for them applies whole.
-                    if (below.background != null) below.background.resetApplied();
-                    if (scrim != null && scrim.background != null) scrim.background.resetApplied();
-                    // Until the app takes it away (BackOptions.Previewed).
-                    v.setVisibility(GONE);
-                    visibilityChanged();
-                    event(Protocol.EVENT_BACK, screen.id, 0, 0, 0, "");
-                } else {
-                    restoreLook(below);
-                    if (scrim != null) restoreLook(scrim);
-                }
-            }
-        });
-        backMove = a;
-        a.start();
+        if (backScreen.view.getParent() instanceof View) ((View) backScreen.view.getParent()).invalidate();
     }
 
     /**
@@ -4476,6 +4358,39 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private void restoreLook(Node n) {
         if (n.background != null) n.background.resetApplied();
         paint(n);
+    }
+
+    private void finishBackSlide(boolean pop) {
+        Node screen = backScreen, below = backBelow, scrim = backScrim;
+        backMove = null;
+        boolean layers = backLayers;
+        backLayers = false;
+        backScreen = backBelow = backScrim = null;
+        screen.view.setTranslationX(backBase);
+        if (layers) {
+            restoreLook(screen);
+            if (pop) {
+                // Keep the revealed page in place until Previewed restyles it.
+                if (scrim != null && scrim.background != null) scrim.background.resetApplied();
+            } else {
+                restoreLook(below);
+                if (scrim != null) restoreLook(scrim);
+            }
+        } else {
+            if (screen.background != null) screen.background.resetApplied();
+            if (below != null && !pop) {
+                below.view.setTranslationX(backBelowBase);
+                below.view.setVisibility(backBelowVisibility);
+                visibilityChanged();
+            }
+        }
+        if (screen.view.getParent() instanceof View) ((View) screen.view.getParent()).invalidate();
+        if (pop) {
+            // Until the engine hides it, as it pops it.
+            screen.view.setVisibility(GONE);
+            visibilityChanged();
+            event(Protocol.EVENT_BACK, screen.id, 0, 0, 0, "");
+        }
     }
 
     private void configureBackSettle(ValueAnimator a, boolean pop) {
@@ -4490,38 +4405,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     /** Ends the gesture's motion: off, reporting the back, or back in place. */
     private void settleBack(boolean pop) {
-        if (backLayers) {
-            settleLayers(pop);
-            return;
-        }
-        Node screen = backScreen, below = backBelow;
-        float base = backBase, belowBase = backBelowBase;
-        int belowVisibility = backBelowVisibility;
         ValueAnimator a = ValueAnimator.ofFloat(backAt, pop ? 1 : 0);
         configureBackSettle(a, pop);
         a.addUpdateListener(x -> placeBack((float) x.getAnimatedValue()));
         a.addListener(new android.animation.AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(android.animation.Animator animation) {
-                backMove = null;
-                backScreen = backBelow = null;
-                screen.view.setTranslationX(base);
-                if (screen.background != null) screen.background.resetApplied();
-                if (screen.view.getParent() instanceof View) ((View) screen.view.getParent()).invalidate();
-                if (below != null) {
-                    below.view.setTranslationX(belowBase);
-                    if (below.background != null) below.background.resetApplied();
-                    if (!pop) {
-                        below.view.setVisibility(belowVisibility);
-                        visibilityChanged();
-                    }
-                }
-                if (pop) {
-                    // Until the engine hides it, as it pops it.
-                    screen.view.setVisibility(GONE);
-                    visibilityChanged();
-                    event(Protocol.EVENT_BACK, screen.id, 0, 0, 0, "");
-                }
+                finishBackSlide(pop);
             }
         });
         backMove = a;
@@ -11085,7 +10975,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
 
         /**
-         * Marks where a sliding NavStack page ends over the page below it
+         * Marks where a sliding page ends over the page below it
          * (push, pop or predictive back): a subtle black scrim over the
          * revealed page and a 12 dp leading-edge shadow gradient beside the
          * sliding page, fading to zero as the page settles (#5985).
@@ -11093,13 +10983,14 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         private void drawNavDepth(Canvas canvas, View child) {
             if (child.getVisibility() != VISIBLE || child.getAlpha() < 0.999f) return;
             Node cn = byView.get(child);
-            if (cn == null || cn.header == null) return;
+            boolean layer = backLayers && cn == backScreen;
+            if (cn == null || (!layer && cn.header == null)) return;
             float tx = child.getTranslationX();
             float amount = NavDepth.amount(tx, child.getWidth());
             if (amount <= 0f) return;
             int idx = indexOfChild(child);
-            boolean hasBelow = false;
-            for (int i = idx - 1; i >= 0; i--) {
+            boolean hasBelow = layer;
+            for (int i = idx - 1; !hasBelow && i >= 0; i--) {
                 View sib = getChildAt(i);
                 if (sib.getVisibility() == VISIBLE) {
                     Node sn = byView.get(sib);
@@ -11113,8 +11004,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             boolean rtlSlide = tx < 0f;
             float top = child.getTop() + child.getTranslationY();
             float bottom = child.getBottom() + child.getTranslationY();
-            if (navScrimPaint == null) navScrimPaint = new Paint();
-            navScrimPaint.setColor(Color.argb(NavDepth.scrimAlphaByte(amount), 0, 0, 0));
+            if (!layer) {
+                if (navScrimPaint == null) navScrimPaint = new Paint();
+                navScrimPaint.setColor(Color.argb(NavDepth.scrimAlphaByte(amount), 0, 0, 0));
+            }
             if (navEdgePaint == null) navEdgePaint = new Paint();
             if (navEdgeWidth < 0f || density != navEdgeDensity || rtlSlide != navEdgeRtl) {
                 navEdgeDensity = density;
@@ -11134,7 +11027,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             if (!rtlSlide) {
                 float edge = child.getLeft() + tx;
                 if (edge <= 0f) return;
-                canvas.drawRect(0, top, edge, bottom, navScrimPaint);
+                if (!layer) canvas.drawRect(0, top, edge, bottom, navScrimPaint);
                 int saved = canvas.save();
                 canvas.translate(edge, 0);
                 canvas.drawRect(-Math.min(navEdgeWidth, edge), top, 0, bottom, navEdgePaint);
@@ -11143,7 +11036,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 float edge = child.getRight() + tx;
                 float right = getWidth();
                 if (edge >= right) return;
-                canvas.drawRect(edge, top, right, bottom, navScrimPaint);
+                if (!layer) canvas.drawRect(edge, top, right, bottom, navScrimPaint);
                 int saved = canvas.save();
                 canvas.translate(edge, 0);
                 canvas.drawRect(0, top, Math.min(navEdgeWidth, right - edge), bottom, navEdgePaint);

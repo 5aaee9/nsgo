@@ -117,7 +117,6 @@ public final class BackEvent {
     private final int edge;
     public BackEvent(float progress, int edge) { this.progress = progress; this.edge = edge; }
     public float getProgress() { return progress; }
-    public float getTouchY() { return 80; }
     public int getSwipeEdge() { return edge; }
 }
 `)
@@ -180,12 +179,12 @@ final class NsgoView {
         frames.add(bytes.toByteArray());
     }
 
-    void backStarted(float progress, boolean fromRight, float y) {
-        backState.start(progress, fromRight, y, System.nanoTime(), this::emitFrame);
+    void backStarted(float progress, boolean fromRight) {
+        backState.start(progress, fromRight, System.nanoTime(), this::emitFrame);
     }
 
-    void backProgressed(float progress, float y) {
-        backState.move(progress, y, System.nanoTime(), hasNativePreview, this::emitFrame);
+    void backProgressed(float progress) {
+        backState.move(progress, System.nanoTime(), hasNativePreview, this::emitFrame);
     }
 
     void backCancelled() {
