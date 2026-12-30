@@ -376,12 +376,12 @@ final class CameraStream {
             Range<Integer> fpsRange = chooseFpsRange(chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES), fps);
             Integer sensorObj = chars.get(CameraCharacteristics.SENSOR_ORIENTATION);
             int sensorOrientation = sensorObj != null ? sensorObj : 90;
-            int rotation = computeRotationDegrees(sensorOrientation, chosen.facing == FACING_FRONT, currentDisplayRotationDegrees());
+            boolean frontFacing = chosen.facing == FACING_FRONT;
             boolean wantI420 = (format == FORMAT_I420);
 
             ActiveStream stream = new ActiveStream(
-                    streamID, reqID, chosen.id, chosen.facing == FACING_FRONT,
-                    rotation, targetSize, fpsRange, wantI420);
+                    streamID, reqID, chosen.id, frontFacing,
+                    sensorOrientation, targetSize, fpsRange, wantI420);
             streams.put(streamID, stream);
             stream.open(mgr);
         } catch (SecurityException e) {
@@ -477,6 +477,10 @@ final class CameraStream {
             rot = (sensorOrientation - displayRotationDegrees + 360) % 360;
         }
         return ((rot % 360) + 360) % 360;
+    }
+
+    int rotationFor(int sensorOrientation, boolean frontFacing) {
+        return computeRotationDegrees(sensorOrientation, frontFacing, currentDisplayRotationDegrees());
     }
 
     private int currentDisplayRotationDegrees() {
@@ -625,8 +629,8 @@ final class CameraStream {
         final int streamID;
         final int reqID;
         final String cameraID;
-        final boolean mirrored;
-        final int rotation;
+        final boolean frontFacing;
+        final int sensorOrientation;
         final Size size;
         final Range<Integer> fpsRange;
         final boolean wantI420;
@@ -640,13 +644,13 @@ final class CameraStream {
         CameraCaptureSession session;
         ImageReader reader;
 
-        ActiveStream(int streamID, int reqID, String cameraID, boolean mirrored,
-                int rotation, Size size, Range<Integer> fpsRange, boolean wantI420) {
+        ActiveStream(int streamID, int reqID, String cameraID, boolean frontFacing,
+                int sensorOrientation, Size size, Range<Integer> fpsRange, boolean wantI420) {
             this.streamID = streamID;
             this.reqID = reqID;
             this.cameraID = cameraID;
-            this.mirrored = mirrored;
-            this.rotation = rotation;
+            this.frontFacing = frontFacing;
+            this.sensorOrientation = sensorOrientation;
             this.size = size;
             this.fpsRange = fpsRange;
             this.wantI420 = wantI420;
@@ -732,12 +736,13 @@ final class CameraStream {
                 if (image == null || ended.get()) return;
                 Image.Plane[] planes = image.getPlanes();
                 if (planes == null || planes.length < 3) return;
+                int rotation = rotationFor(sensorOrientation, frontFacing);
                 PendingFrame packed = packYUV420(
                         image.getWidth(), image.getHeight(),
                         planes[0].getBuffer(), planes[0].getRowStride(), planes[0].getPixelStride(),
                         planes[1].getBuffer(), planes[1].getRowStride(), planes[1].getPixelStride(),
                         planes[2].getBuffer(), planes[2].getRowStride(), planes[2].getPixelStride(),
-                        wantI420, rotation, mirrored, image.getTimestamp());
+                        wantI420, rotation, frontFacing, image.getTimestamp());
                 PendingFrame toSend = gate.offer(packed);
                 if (toSend != null && !ended.get()) {
                     sendFrame(streamID, toSend);

@@ -74,7 +74,11 @@ public class Context {
     public int checkSelfPermission(String p) { return PackageManager.PERMISSION_GRANTED; }
     public Object getSystemService(String name) { return null; }
 }`),
-		writeStub("android/view/Display.java", `package android.view; public class Display { public int getRotation() { return Surface.ROTATION_0; } }`),
+		writeStub("android/view/Display.java", `package android.view;
+public class Display {
+    public int rotation = Surface.ROTATION_0;
+    public int getRotation() { return rotation; }
+}`),
 		writeStub("android/view/WindowManager.java", `package android.view; public interface WindowManager { Display getDefaultDisplay(); }`),
 		writeStub("android/view/Surface.java", `package android.view;
 public class Surface {
@@ -291,6 +295,25 @@ public final class CameraStreamCheck {
         }
         if (CameraStream.computeRotationDegrees(90, false, 0) != 90) throw new AssertionError("back rot 0");
         if (CameraStream.computeRotationDegrees(270, true, 90) != 0) throw new AssertionError("front rot 90");
+
+        // Dynamic display rotation tracking across orientation changes.
+        final android.view.Display display = new android.view.Display();
+        final android.app.Activity activity = new android.app.Activity() {
+            @Override
+            public android.view.WindowManager getWindowManager() {
+                return () -> display;
+            }
+        };
+        CameraStream cs = new CameraStream(activity, () -> activity, (k, p) -> {});
+        display.rotation = android.view.Surface.ROTATION_0;
+        if (cs.rotationFor(90, false) != 90) throw new AssertionError("dynamic back rot 0");
+        if (cs.rotationFor(270, true) != 270) throw new AssertionError("dynamic front rot 0");
+        display.rotation = android.view.Surface.ROTATION_90;
+        if (cs.rotationFor(90, false) != 0) throw new AssertionError("dynamic back rot 90");
+        if (cs.rotationFor(270, true) != 0) throw new AssertionError("dynamic front rot 90");
+        display.rotation = android.view.Surface.ROTATION_270;
+        if (cs.rotationFor(90, false) != 180) throw new AssertionError("dynamic back rot 270");
+        if (cs.rotationFor(270, true) != 180) throw new AssertionError("dynamic front rot 270");
 
         // 4. Encode reports to ensure wire codec compiles and produces valid frames.
         byte[] encoded = CameraStream.encodeFrameReport(7, nv12);
