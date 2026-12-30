@@ -623,7 +623,10 @@ func (p View) Render(cx *core.Scope) core.Node {
 			return
 		}
 		lastKB = kb
-		cx.Untrack(v.closeEditMenu)
+		// From iOS 16 on the menu moves along with the editor, and takes the suggestions off the keyboard itself while the user has it expanded to a list.
+		if env := cx.Env(); env.OS() != core.OSIOS || !env.OSVersion().AtLeast(16, 0) {
+			cx.Untrack(v.closeEditMenu)
+		}
 	})
 	// A view built again in another's place takes its field with the focus it has, which no OnFocus says.
 	cx.Post(func() {

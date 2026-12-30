@@ -418,6 +418,42 @@ func TestTouchEditMenuFollowsEditableChanges(t *testing.T) {
 	}
 }
 
+func TestTouchEditMenuAsKeyboardHeightChanges(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		os       core.OS
+		major    int
+		from, to core.Points
+		stays    bool
+	}{
+		{"iOS shows the keyboard", core.OSIOS, 27, 0, 328, true},
+		{"iOS takes the suggestions off as the menu expands", core.OSIOS, 27, 328, 301, true},
+		{"iOS brings the suggestions back after", core.OSIOS, 27, 301, 328, true},
+		{"iOS 15 shows the keyboard", core.OSIOS, 15, 0, 328, false},
+		{"Android shows the keyboard", core.OSAndroid, 36, 0, 328, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := session(t, "one two three\n")
+			env := core.Environment{OS: c.os, OSVersion: core.OSVersion{Major: c.major}, Idiom: core.IdiomPhone, KeyboardHeight: c.from}
+			app := nsgotest.Start(t, view(s), phone(t, c.os), nsgotest.Environment(env))
+			app.Settle()
+			app.LongPressAt("id:rich-editor-content", contentPoint(t, app, s, 6))
+			if app.EditMenu == nil {
+				t.Fatal("long press did not open the edit menu")
+			}
+			env.KeyboardHeight = c.to
+			app.SetEnvironment(env)
+			app.Settle()
+			if stays := app.EditMenu != nil; stays != c.stays {
+				t.Fatalf("menu open after the keyboard went from %v to %v: %t, want %t", c.from, c.to, stays, c.stays)
+			}
+			if got := selected(s); got != "two" {
+				t.Fatalf("selected %q, want two", got)
+			}
+		})
+	}
+}
+
 func TestTouchSelectionDropsOnEditProgrammaticMoveAndBlur(t *testing.T) {
 	s := session(t, "hello world\n")
 	var ref richeditor.Ref
