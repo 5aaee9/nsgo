@@ -202,20 +202,87 @@ final class Audio {
         }
     }
 
-    static AudioDeviceInfo findOutputDevice(Context context, String id) {
-        if (context == null || id == null || id.isEmpty()) return null;
-        int want;
-        try {
-            want = Integer.parseInt(id);
-        } catch (NumberFormatException e) {
-            return null;
-        }
-        AudioManager am = context.getSystemService(AudioManager.class);
-        if (am == null) return null;
+    /** The outputs an app can play to, without the telephony, bus, remote submix and alarm speaker sinks no app picks. */
+    static List<AudioDeviceInfo> outputDevices(Context context) {
+        List<AudioDeviceInfo> out = new ArrayList<>();
+        AudioManager am = context == null ? null : context.getSystemService(AudioManager.class);
+        if (am == null) return out;
         for (AudioDeviceInfo dev : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-            if (dev != null && dev.isSink() && dev.getId() == want) return dev;
+            if (dev == null || !dev.isSink()) continue;
+            int type = dev.getType();
+            if (type == AudioDeviceInfo.TYPE_TELEPHONY
+                    || type == AudioDeviceInfo.TYPE_BUS
+                    || type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX
+                    || type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE) {
+                continue;
+            }
+            out.add(dev);
+        }
+        return out;
+    }
+
+    static AudioDeviceInfo findOutputDevice(Context context, String id) {
+        if (id == null || id.isEmpty()) return null;
+        for (AudioDeviceInfo dev : outputDevices(context)) {
+            if (deviceKey(dev).equals(id)) return dev;
         }
         return null;
+    }
+
+    // The driver's AudioDeviceKind.
+    static final int KIND_UNKNOWN = 0, KIND_BUILTIN = 1, KIND_EARPIECE = 2, KIND_WIRED = 3,
+            KIND_USB = 4, KIND_BLUETOOTH = 5, KIND_DISPLAY = 6;
+
+    static int deviceKind(int type) {
+        switch (type) {
+            case AudioDeviceInfo.TYPE_BUILTIN_MIC:
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:
+                return KIND_BUILTIN;
+            case AudioDeviceInfo.TYPE_BUILTIN_EARPIECE:
+                return KIND_EARPIECE;
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+            case AudioDeviceInfo.TYPE_LINE_ANALOG:
+            case AudioDeviceInfo.TYPE_AUX_LINE:
+                return KIND_WIRED;
+            case AudioDeviceInfo.TYPE_USB_DEVICE:
+            case AudioDeviceInfo.TYPE_USB_HEADSET:
+            case AudioDeviceInfo.TYPE_USB_ACCESSORY:
+                return KIND_USB;
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+            case AudioDeviceInfo.TYPE_BLE_HEADSET:
+            case AudioDeviceInfo.TYPE_BLE_SPEAKER:
+            case AudioDeviceInfo.TYPE_BLE_BROADCAST:
+            case AudioDeviceInfo.TYPE_HEARING_AID:
+                return KIND_BLUETOOTH;
+            case AudioDeviceInfo.TYPE_HDMI:
+            case AudioDeviceInfo.TYPE_HDMI_ARC:
+            case AudioDeviceInfo.TYPE_HDMI_EARC:
+                return KIND_DISPLAY;
+            default:
+                return KIND_UNKNOWN;
+        }
+    }
+
+    /** The device's name, "" where Android has none but the phone's model, as for built-in and wired devices, which an app names by kind. */
+    static String deviceName(AudioDeviceInfo dev) {
+        switch (deviceKind(dev.getType())) {
+            case KIND_BUILTIN:
+            case KIND_EARPIECE:
+            case KIND_WIRED:
+                return "";
+            default:
+                CharSequence p = dev.getProductName();
+                return p == null ? "" : p.toString().replace('\t', ' ').replace('\n', ' ').trim();
+        }
+    }
+
+    /** The device's ID for the app: its type and address, which stay the same across connections and restarts, where getId's number does not. Built-in microphones share one, as the system picks among them. */
+    static String deviceKey(AudioDeviceInfo dev) {
+        int type = dev.getType();
+        String address = type == AudioDeviceInfo.TYPE_BUILTIN_MIC ? null : dev.getAddress();
+        return address == null || address.isEmpty() ? String.valueOf(type) : type + ":" + address;
     }
 
     private static int outputPriority(int type) {
@@ -237,44 +304,8 @@ final class Audio {
         }
     }
 
-    private static String outputDeviceName(AudioDeviceInfo dev) {
-        CharSequence p = dev.getProductName();
-        String name = p == null ? "" : p.toString().replace('\t', ' ').replace('\n', ' ').trim();
-        if (!name.isEmpty()) return name;
-        switch (dev.getType()) {
-            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:
-                return "Speaker";
-            case AudioDeviceInfo.TYPE_BUILTIN_EARPIECE:
-                return "Earpiece";
-            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
-            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
-                return "Wired Headphones";
-            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
-            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
-            case AudioDeviceInfo.TYPE_BLE_HEADSET:
-                return "Bluetooth Audio";
-            case AudioDeviceInfo.TYPE_USB_HEADSET:
-            case AudioDeviceInfo.TYPE_USB_DEVICE:
-                return "USB Audio";
-            default:
-                return "Output " + dev.getId();
-        }
-    }
-
     private void reportOutputDevices() {
-        AudioManager am = context.getSystemService(AudioManager.class);
-        if (am == null) return;
-        ArrayList<AudioDeviceInfo> sinks = new ArrayList<>();
-        for (AudioDeviceInfo dev : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-            if (dev == null || !dev.isSink()) continue;
-            int type = dev.getType();
-            if (type == AudioDeviceInfo.TYPE_TELEPHONY
-                    || type == AudioDeviceInfo.TYPE_BUS
-                    || type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX) {
-                continue;
-            }
-            sinks.add(dev);
-        }
+        List<AudioDeviceInfo> sinks = outputDevices(context);
         int defIdx = -1, bestPrio = -1;
         for (int i = 0; i < sinks.size(); i++) {
             int p = outputPriority(sinks.get(i).getType());
@@ -287,7 +318,8 @@ final class Audio {
         for (int i = 0; i < sinks.size(); i++) {
             AudioDeviceInfo dev = sinks.get(i);
             if (sb.length() > 0) sb.append('\n');
-            sb.append(dev.getId()).append('\t').append(outputDeviceName(dev)).append('\t').append(i == defIdx ? '1' : '0');
+            sb.append(deviceKey(dev)).append('\t').append(deviceName(dev)).append('\t').append(i == defIdx ? '1' : '0')
+                    .append('\t').append(deviceKind(dev.getType()));
         }
         report(observerOwner, 0, OUTPUT_DEVICES, 0, 0, 0, 0, 0, false, "", sb.toString(), 0, 0);
     }

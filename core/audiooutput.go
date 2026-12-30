@@ -22,7 +22,7 @@ var ErrAudioRouteUnsupported = driver.ErrAudioRouteUnsupported
 // AudioOutputDevice is an audio output device the system can play to: the core's part of audio.OutputDevice, which apps use.
 type AudioOutputDevice struct {
 	ID string
-	// Name is the device's name as the system shows it.
+	// Name is the device's name as the system shows it. It is empty where the system has no name for the device but the phone's model, as for Android's built-in and wired devices; name those by Kind.
 	Name    string
 	Kind    AudioDeviceKind
 	Default bool

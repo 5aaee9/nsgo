@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -300,12 +301,18 @@ func parseAndroidOutputDevices(encoded string) []driver.AudioOutputDevice {
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 3)
+		parts := strings.SplitN(line, "\t", 4)
 		if len(parts) < 2 || parts[0] == "" {
 			continue
 		}
-		def := len(parts) == 3 && parts[2] == "1"
-		out = append(out, driver.AudioOutputDevice{ID: parts[0], Name: parts[1], Default: def})
+		def := len(parts) >= 3 && parts[2] == "1"
+		var kind driver.AudioDeviceKind
+		if len(parts) == 4 {
+			if n, err := strconv.ParseUint(parts[3], 10, 8); err == nil {
+				kind = driver.AudioDeviceKind(n)
+			}
+		}
+		out = append(out, driver.AudioOutputDevice{ID: parts[0], Name: parts[1], Kind: kind, Default: def})
 	}
 	return out
 }

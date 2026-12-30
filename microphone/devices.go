@@ -9,9 +9,9 @@ import (
 
 // Device is an input the system records from, such as the built-in microphone, a headset or a USB interface.
 type Device struct {
-	// ID names the device to RecordOptions.Device and CaptureFrom. On macOS it is Core Audio's UID, which stays the same across connections and restarts.
+	// ID names the device to RecordOptions.Device and CaptureFrom. On macOS it is Core Audio's UID, and on Android the device's type and address, which stay the same across connections and restarts.
 	ID string
-	// Name is the device's name as the system shows it, such as "MacBook Pro Microphone".
+	// Name is the device's name as the system shows it, such as "MacBook Pro Microphone". It is empty where the system has no name for the device but the phone's model, as for Android's built-in and wired microphones; name those by Kind.
 	Name string
 	// Kind says what sort of input it is.
 	Kind DeviceKind

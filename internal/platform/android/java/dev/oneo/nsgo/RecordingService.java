@@ -100,6 +100,7 @@ public final class RecordingService extends Service {
         if (am == null) return out;
         AudioDeviceInfo[] all = am.getDevices(AudioManager.GET_DEVICES_INPUTS);
         if (all == null) return out;
+        boolean builtIn = false;
         for (AudioDeviceInfo dev : all) {
             if (dev == null || !dev.isSource()) continue;
             int type = dev.getType();
@@ -109,6 +110,11 @@ public final class RecordingService extends Service {
                     || type == AudioDeviceInfo.TYPE_BUS) {
                 continue;
             }
+            // A phone lists each of its microphones, all named after its model; recording picks among them, so the app gets one.
+            if (type == AudioDeviceInfo.TYPE_BUILTIN_MIC) {
+                if (builtIn) continue;
+                builtIn = true;
+            }
             out.add(dev);
         }
         return out;
@@ -116,14 +122,8 @@ public final class RecordingService extends Service {
 
     static AudioDeviceInfo findInputDevice(Context context, String id) {
         if (id == null || id.isEmpty()) return null;
-        int want;
-        try {
-            want = Integer.parseInt(id);
-        } catch (NumberFormatException e) {
-            return null;
-        }
         for (AudioDeviceInfo dev : inputDevices(context)) {
-            if (dev.getId() == want) return dev;
+            if (Audio.deviceKey(dev).equals(id)) return dev;
         }
         return null;
     }
@@ -145,26 +145,6 @@ public final class RecordingService extends Service {
         }
     }
 
-    private static String inputDeviceName(AudioDeviceInfo dev) {
-        CharSequence product = dev.getProductName();
-        String name = product == null ? "" : product.toString().trim();
-        if (!name.isEmpty()) return name;
-        switch (dev.getType()) {
-            case AudioDeviceInfo.TYPE_BUILTIN_MIC:
-                return "Built-in Microphone";
-            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
-                return "Wired Headset";
-            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
-            case AudioDeviceInfo.TYPE_BLE_HEADSET:
-                return "Bluetooth Headset";
-            case AudioDeviceInfo.TYPE_USB_HEADSET:
-            case AudioDeviceInfo.TYPE_USB_DEVICE:
-                return "USB Microphone";
-            default:
-                return "Microphone " + dev.getId();
-        }
-    }
-
     private static JSONArray inputDevicesJson(Context context) {
         List<AudioDeviceInfo> list = inputDevices(context);
         int defaultIdx = -1;
@@ -180,8 +160,9 @@ public final class RecordingService extends Service {
         for (int i = 0; i < list.size(); i++) {
             AudioDeviceInfo dev = list.get(i);
             arr.put(new Json()
-                    .put("id", String.valueOf(dev.getId()))
-                    .put("name", inputDeviceName(dev))
+                    .put("id", Audio.deviceKey(dev))
+                    .put("name", Audio.deviceName(dev))
+                    .put("kind", Audio.deviceKind(dev.getType()))
                     .put("default", i == defaultIdx).o);
         }
         return arr;
