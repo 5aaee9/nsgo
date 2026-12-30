@@ -318,7 +318,7 @@ func modalLayer(st *popup, motion *popupMotion, m core.Modal, d Dialog) core.Nod
 		var nodes []core.Node
 		if backdrop.Set() {
 			startingClass, endingClass := parts.Important(d.BackdropStartingClass), parts.Important(d.BackdropEndingClass)
-			nodes = append(nodes, parts.Backdrop(core.View{Class: backdrop.Class, Style: parts.Fill.Merge(backdrop.Style),
+			nodes = append(nodes, parts.Backdrop(core.View{Ref: d.BackdropRef, Class: backdrop.Class, Style: parts.Fill.Merge(backdrop.Style),
 				ClassFunc: func() string { return motion.classed(startingClass, endingClass) },
 				StyleFunc: motion.styled(backdrop.Fn, d.BackdropStartingStyle, d.BackdropEndingStyle),
 				TestID:    d.BackdropTestID}, func() { st.cancel(ReasonBackdropPress, d.NoCloseOnBackdropPress) }))

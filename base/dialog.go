@@ -35,11 +35,14 @@ type Dialog struct {
 	StatusBar      core.StatusBarSetting
 	StatusBarFunc  func() core.StatusBarSetting
 	// BackdropClass, BackdropStyle or BackdropStyleFunc, when set, draws a
-	// backdrop whose press asks to close; BackdropTestID names it.
+	// backdrop whose press asks to close; BackdropTestID names it and
+	// BackdropRef binds it, as the scrim a predictive back fades
+	// (core.BackOptions.Preview).
 	BackdropClass     string
 	BackdropStyle     core.Style
 	BackdropStyleFunc func() core.Style
 	BackdropTestID    string
+	BackdropRef       *core.Ref
 	PopupClass        string
 	PopupStyle        core.Style
 	PopupStyleFunc    func() core.Style

@@ -55,6 +55,32 @@ func TestDialogGoesThroughItsMotion(t *testing.T) {
 	}
 }
 
+// A predictive back inside a dialog can fade the dialog's own backdrop as its scrim.
+func TestDialogBackdropIsAPredictiveBackScrim(t *testing.T) {
+	var below, backdrop core.Ref
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		open := core.NewSignal(cx, true)
+		return core.View{Ref: &below, Style: core.Style{FlexGrow: 1}, Children: []core.Node{base.Dialog{
+			Open: open.Get, OnOpenChange: func(o bool, _ base.Reason) { open.Set(o) }, Animation: core.ModalNone,
+			BackdropStyle: core.Style{Background: core.RGBA(0, 0.3)}, BackdropTestID: "backdrop", BackdropRef: &backdrop,
+			Children: []core.Node{core.Func(func(cx *core.Scope) core.Node {
+				page := new(core.Ref)
+				cx.OnBackPressWith(func() bool { open.Set(false); return true }, core.BackOptions{
+					Preview:   func() (moving, uncovered, scrim *core.Ref) { return page, &below, &backdrop },
+					Previewed: func() { open.Set(false) },
+				})
+				return core.View{Ref: page, TestID: "page", Style: core.Style{Width: core.Pt(100), Height: core.Pt(100)}}
+			})},
+		}}}
+	}, nsgotest.Environment(core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone}))
+	app.Settle()
+	g := app.StartBack(core.BackEdgeLeft, 0.2)
+	if bp := app.BackPreview(); bp.Moving != app.Find("id:page").ID || bp.Scrim != app.Find("id:backdrop").ID {
+		t.Fatalf("BackPreview = %+v, want the page moving over the backdrop as its scrim", bp)
+	}
+	g.Cancel()
+}
+
 func TestSheetSlidesInAndReportsAfterItsMotion(t *testing.T) {
 	var log []string
 	var open *core.Signal[bool]
