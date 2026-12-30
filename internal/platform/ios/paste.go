@@ -4,6 +4,8 @@ package ios
 
 import (
 	"net/url"
+	"slices"
+	"strconv"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
@@ -20,13 +22,11 @@ import (
 func pasteMethods() []objc.MethodDef {
 	paste := func(self objc.ID, cmd objc.SEL, sender objc.ID) {
 		in := inputOf(self)
-		if in != nil && in.editMenu != 0 {
-			in.editMenu = 0
-		}
 		if in == nil {
 			apple.Super(self, cmd, sender)
 			return
 		}
+		in.forgetEditMenu()
 		if in.fs.Config.Readonly {
 			return
 		}
@@ -55,7 +55,12 @@ func pasteMethods() []objc.MethodDef {
 		{Cmd: sel("copy:"), Fn: editAction(driver.EditCopy)},
 		{Cmd: sel("selectAll:"), Fn: editAction(driver.EditSelectAll)},
 		{Cmd: sel("canPerformAction:withSender:"), Fn: func(self objc.ID, cmd objc.SEL, action objc.SEL, sender objc.ID) bool {
-			if in := inputOf(self); in != nil && in.editMenu != 0 {
+			if i := slices.Index(editMenuItems, action); i >= 0 {
+				// UIMenuController keeps the items of the last menu, which may be another input's.
+				in := inputOf(self)
+				return in != nil && i < len(in.editMenuCustom)
+			}
+			if in := inputOf(self); in != nil && in.editMenuOpen() {
 				return editMenuOffers(in.editMenu, action)
 			}
 			if action == sel("nsgoTextCommand:") {
@@ -82,6 +87,12 @@ func pasteMethods() []objc.MethodDef {
 	}
 }
 
+// editMenuOpen reports whether a component's touch edit menu (ItemEditMenu) is open on in.
+func (in *input) editMenuOpen() bool { return in.editMenu != 0 || len(in.editMenuCustom) > 0 }
+
+// forgetEditMenu forgets the edit menu that was open on in.
+func (in *input) forgetEditMenu() { in.editMenu, in.editMenuCustom = 0, nil }
+
 // editMenuOffers answers canPerformAction:withSender: while a component's touch edit menu (ItemEditMenu) is open on the input: only the actions it requested (Paste when the pasteboard holds something, checked without reading it so iOS shows no paste banner).
 func editMenuOffers(actions driver.EditAction, action objc.SEL) bool {
 	switch action {
@@ -105,16 +116,42 @@ func editMenuOffers(actions driver.EditAction, action objc.SEL) bool {
 // editMenuChose reports action chosen from an edit menu open on editor.
 func editMenuChose(editor objc.ID, action driver.EditAction) bool {
 	in := inputOf(editor)
-	if in == nil || in.editMenu == 0 {
+	if in == nil || !in.editMenuOpen() {
 		return false
 	}
-	in.editMenu = 0
+	in.forgetEditMenu()
 	in.fs.Dispatch(driver.Event{Kind: driver.EventEditAction, ID: in.fs.ID, Count: uint32(action)})
 	return true
 }
 
-// openEditMenu is ItemEditMenu: opens the system edit menu on the input's editor clear of bounds (in the surface's points), offering actions.
-func (v *view) openEditMenu(bounds driver.Bounds, actions driver.EditAction) {
+// editMenuItems are the selectors of an edit menu's custom actions, by their place among them. Each place has its own, as UIMenuController, before iOS 16, tells an editor nothing else about the item chosen.
+var editMenuItems []objc.SEL
+
+// editMenuItem returns the selector of the custom action at place i, which the editors answer from then on.
+func editMenuItem(i int) objc.SEL {
+	for n := len(editMenuItems); n <= i; n++ {
+		cmd := sel("nsgoEditMenuItem" + strconv.Itoa(n) + ":")
+		imp := objc.NewIMP(func(self objc.ID, _ objc.SEL, _ objc.ID) { editMenuChoseItem(self, n) })
+		classField.AddMethod(cmd, imp, "v@:@")
+		classTextView.AddMethod(cmd, imp, "v@:@")
+		editMenuItems = append(editMenuItems, cmd)
+	}
+	return editMenuItems[i]
+}
+
+// editMenuChoseItem reports the custom action at place i of the edit menu open on editor.
+func editMenuChoseItem(editor objc.ID, i int) {
+	in := inputOf(editor)
+	if in == nil || i >= len(in.editMenuCustom) {
+		return
+	}
+	name := in.editMenuCustom[i].Name
+	in.forgetEditMenu()
+	in.fs.Dispatch(driver.Event{Kind: driver.EventEditAction, ID: in.fs.ID, Text: name})
+}
+
+// openEditMenu is ItemEditMenu: opens the system edit menu on the input's editor clear of bounds (in the surface's points), offering actions, then the app's custom ones.
+func (v *view) openEditMenu(bounds driver.Bounds, actions driver.EditAction, custom []driver.SelectionAction) {
 	in := v.input
 	if in == nil || in.field == 0 {
 		return
@@ -129,7 +166,7 @@ func (v *view) openEditMenu(bounds driver.Bounds, actions driver.EditAction) {
 	}
 	rect := objc.Send[apple.CGRect](in.field, sel("convertRect:fromView:"), surfRect, coordRoot)
 	in.editMenuGen++
-	in.editMenu = actions
+	in.editMenu, in.editMenuCustom = actions, custom
 	in.editMenuRect = rect
 	if class := apple.Class("UIEditMenuInteraction"); class != 0 {
 		if in.editInteraction == 0 {
@@ -146,16 +183,23 @@ func (v *view) openEditMenu(bounds driver.Bounds, actions driver.EditAction) {
 		in.editInteraction.Send(sel("presentEditMenuWithConfiguration:"), config)
 		return
 	}
+	items := objc.ID(apple.Class("NSMutableArray")).Send(sel("array"))
+	for i, a := range custom {
+		item := objc.ID(apple.Class("UIMenuItem")).Send(selAlloc).Send(sel("initWithTitle:action:"), apple.NSString(a.Label), editMenuItem(i))
+		items.Send(sel("addObject:"), item)
+		item.Send(selRelease)
+	}
 	menu := objc.ID(apple.Class("UIMenuController")).Send(sel("sharedMenuController"))
+	menu.Send(sel("setMenuItems:"), items)
 	menu.Send(sel("showMenuFromView:rect:"), in.field, rect)
 }
 
 // closeEditMenu closes the edit menu openEditMenu opened on in.
 func (in *input) closeEditMenu() {
-	if in == nil || in.editMenu == 0 {
+	if in == nil || !in.editMenuOpen() {
 		return
 	}
-	in.editMenu = 0
+	in.forgetEditMenu()
 	if in.editInteraction != 0 {
 		in.editInteraction.Send(sel("dismissMenu"))
 	} else if in.field != 0 && apple.Class("UIEditMenuInteraction") == 0 {

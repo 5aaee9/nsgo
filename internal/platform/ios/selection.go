@@ -399,7 +399,7 @@ func registerSelection() {
 		// The menu keeps clear of the selection (an input's edit menu, or a selection area's).
 		{Cmd: sel("editMenuInteraction:menuForConfiguration:suggestedActions:"), Fn: selectEditMenu},
 		{Cmd: sel("editMenuInteraction:targetRectForConfiguration:"), Fn: func(_ objc.ID, _ objc.SEL, m, _ objc.ID) apple.CGRect {
-			if in := inputOf(m.Send(selView)); in != nil && in.editMenu != 0 {
+			if in := inputOf(m.Send(selView)); in != nil && in.editMenuOpen() {
 				return in.editMenuRect
 			}
 			if sl := selectingAt(m.Send(selView)); sl != nil {
@@ -417,7 +417,7 @@ func registerSelection() {
 		{Cmd: sel("editMenuInteraction:willDismissMenuForConfiguration:animator:"), Fn: func(_ objc.ID, _ objc.SEL, m, cfg, _ objc.ID) {
 			if in := inputOf(m.Send(selView)); in != nil && in.editInteraction == m && cfg != 0 {
 				if ident := cfg.Send(sel("identifier")); ident != 0 && objc.Send[uint](ident, sel("unsignedIntegerValue")) == in.editMenuGen {
-					in.editMenu = 0
+					in.forgetEditMenu()
 				}
 			}
 			if sl := selectingAt(m.Send(selView)); sl != nil && sl.menu == m {
@@ -805,19 +805,28 @@ func controllerCanPerform(self objc.ID, cmd objc.SEL, action objc.SEL, sender ob
 	return apple.SendSuper[bool](self, cmd, action, sender)
 }
 
+// selectEditMenu adds the app's own actions to the edit menu of an input or a selection area.
 func selectEditMenu(_ objc.ID, _ objc.SEL, m, _, suggested objc.ID) objc.ID {
+	if in := inputOf(m.Send(selView)); in != nil && in.editInteraction == m {
+		return editMenuWith(suggested, in.editMenuCustom, editMenuItem)
+	}
 	sl := selectingAt(m.Send(selView))
-	if sl == nil || sl.menu != m || sl.area == nil || len(sl.area.selActions) == 0 {
+	if sl == nil || sl.menu != m || sl.area == nil {
 		return 0
 	}
+	return editMenuWith(suggested, sl.area.selActions, func(int) objc.SEL { return sel("nsgoSelectionAction:") })
+}
+
+// editMenuWith is the menu of suggested, UIKit's own items, with actions after the standard edit ones, the action at place i sending command(i), or 0 for UIKit's own menu when there are none.
+func editMenuWith(suggested objc.ID, actions []driver.SelectionAction, command func(i int) objc.SEL) objc.ID {
 	custom := objc.ID(apple.Class("NSMutableArray")).Send(sel("array"))
-	for _, a := range sl.area.selActions {
+	for i, a := range actions {
 		if a.Name == "" || a.Label == "" {
 			continue
 		}
 		cmd := objc.ID(apple.Class("UICommand")).Send(
 			sel("commandWithTitle:image:action:propertyList:"),
-			apple.NSString(a.Label), objc.ID(0), sel("nsgoSelectionAction:"), apple.NSString(a.Name),
+			apple.NSString(a.Label), objc.ID(0), command(i), apple.NSString(a.Name),
 		)
 		custom.Send(sel("addObject:"), cmd)
 	}
