@@ -641,6 +641,35 @@ func bubbleMenuLeavesTheHandlesFree(t *testing.T, place core.Placement) {
 	}
 }
 
+func TestBubbleMenuFollowsAsTheKeyboardMovesTheEditor(t *testing.T) {
+	s := session(t, "quick brown fox\n")
+	env := core.Environment{OS: core.OSAndroid, Idiom: core.IdiomPhone, KeyboardHeight: 300}
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return core.View{
+			Style: core.Style{FlexGrow: 1, JustifyContent: core.JustifyEnd, PaddingEnv: core.EnvEdges{Bottom: core.EnvKeyboard}},
+			Children: []core.Node{richeditor.View{Editor: s, BubbleMenu: func() core.Node {
+				return core.View{Style: core.Style{Width: core.Pt(60), Height: core.Pt(20)}}
+			}}},
+		}
+	}, phone(t, env.OS), nsgotest.Environment(env))
+	app.Settle()
+	app.LongPressAt("id:rich-editor-content", contentPoint(t, app, s, 9))
+	// above is how far above the editor's text the menu stands.
+	above := func() core.Points {
+		menu := app.Find("id:rich-editor-bubble-menu")
+		return pageOrigin(app.Find("id:rich-editor-content")).Y - pageOrigin(menu).Y - menu.Frame.Size.Height
+	}
+	want := above()
+	for _, height := range []core.Points{260, 330, 0} {
+		env.KeyboardHeight = height
+		app.SetEnvironment(env)
+		app.Settle()
+		if got := above(); got != want {
+			t.Errorf("with a keyboard of %v the menu stands %v above the text, want %v", height, got, want)
+		}
+	}
+}
+
 func TestTouchHandleDragShowsAndHidesTextLoupe(t *testing.T) {
 	s := session(t, "alpha beta gamma delta\n")
 	app := nsgotest.Start(t, func(*core.Scope) core.Node {
