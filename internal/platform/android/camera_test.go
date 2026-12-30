@@ -167,6 +167,11 @@ public class CameraCharacteristics {
     public static final Key<Integer> SENSOR_ORIENTATION = new Key<>();
     public static final Key<StreamConfigurationMap> SCALER_STREAM_CONFIGURATION_MAP = new Key<>();
     public static final Key<Range<Integer>[]> CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES = new Key<>();
+    public static final Key<Integer> INFO_SUPPORTED_HARDWARE_LEVEL = new Key<>();
+    public static final int INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY = 2;
+    public static final Key<int[]> REQUEST_AVAILABLE_CAPABILITIES = new Key<>();
+    public static final int REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE = 0;
+    public java.util.Set<String> getPhysicalCameraIds() { return java.util.Collections.emptySet(); }
     private final Map<Key<?>, Object> values = new HashMap<>();
     public <T> void put(Key<T> k, T v) { values.put(k, v); }
     @SuppressWarnings("unchecked")

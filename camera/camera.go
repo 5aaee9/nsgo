@@ -82,7 +82,8 @@ func (f Facing) String() string {
 
 // Device describes a video capture device available for frame streaming.
 type Device struct {
-	ID      DeviceID
+	ID DeviceID
+	// Name is the camera's name as the system shows it. It is empty on Android, which names no camera; name one by Facing.
 	Name    string
 	Facing  Facing
 	Default bool

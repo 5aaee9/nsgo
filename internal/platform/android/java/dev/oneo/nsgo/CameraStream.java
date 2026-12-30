@@ -28,7 +28,9 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
@@ -296,41 +298,51 @@ final class CameraStream {
         }
     }
 
+    /**
+     * Lists the cameras an app can stream from: the first front and the first back one, which Android
+     * numbers first and makes the main ones, and every external one. Further front and back cameras,
+     * such as an ultra-wide behind a logical camera's ID or listed beside it, and those without the
+     * capabilities of an ordinary camera, such as a depth sensor, are left out. Android names none,
+     * so the name is empty and the app names a camera by its facing.
+     */
     static List<DeviceEntry> listDevices(CameraManager mgr) throws CameraAccessException {
         String[] ids = mgr.getCameraIdList();
         if (ids == null || ids.length == 0) {
             return Collections.emptyList();
         }
-        int defaultIdx = 0;
-        int[] facings = new int[ids.length];
+        Set<String> physical = new HashSet<>();
+        CameraCharacteristics[] chars = new CameraCharacteristics[ids.length];
         for (int i = 0; i < ids.length; i++) {
-            CameraCharacteristics chars = mgr.getCameraCharacteristics(ids[i]);
-            Integer lens = chars.get(CameraCharacteristics.LENS_FACING);
-            facings[i] = mapLensFacing(lens);
-            if (facings[i] == FACING_BACK && facings[defaultIdx] != FACING_BACK) {
-                defaultIdx = i;
-            }
+            chars[i] = mgr.getCameraCharacteristics(ids[i]);
+            physical.addAll(chars[i].getPhysicalCameraIds());
         }
-        List<DeviceEntry> out = new ArrayList<>(ids.length);
+        List<String> kept = new ArrayList<>(ids.length);
+        List<Integer> facings = new ArrayList<>(ids.length);
         for (int i = 0; i < ids.length; i++) {
-            String name;
-            switch (facings[i]) {
-                case FACING_FRONT:
-                    name = "Front Camera (" + ids[i] + ")";
-                    break;
-                case FACING_BACK:
-                    name = "Back Camera (" + ids[i] + ")";
-                    break;
-                case FACING_EXTERNAL:
-                    name = "External Camera (" + ids[i] + ")";
-                    break;
-                default:
-                    name = "Camera " + ids[i];
-                    break;
-            }
-            out.add(new DeviceEntry(ids[i], name, facings[i], i == defaultIdx));
+            if (physical.contains(ids[i]) || !isOrdinaryCamera(chars[i])) continue;
+            int facing = mapLensFacing(chars[i].get(CameraCharacteristics.LENS_FACING));
+            if ((facing == FACING_FRONT || facing == FACING_BACK) && facings.contains(facing)) continue;
+            kept.add(ids[i]);
+            facings.add(facing);
+        }
+        int defaultIdx = Math.max(0, facings.indexOf(FACING_BACK));
+        List<DeviceEntry> out = new ArrayList<>(kept.size());
+        for (int i = 0; i < kept.size(); i++) {
+            out.add(new DeviceEntry(kept.get(i), "", facings.get(i), i == defaultIdx));
         }
         return out;
+    }
+
+    /** Reports whether a camera can stream as an ordinary color camera, as every LEGACY one can. */
+    static boolean isOrdinaryCamera(CameraCharacteristics chars) {
+        Integer level = chars.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL);
+        if (level != null && level == CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY) return true;
+        int[] caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+        if (caps == null) return true;
+        for (int c : caps) {
+            if (c == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE) return true;
+        }
+        return false;
     }
 
     static int mapLensFacing(Integer lens) {
