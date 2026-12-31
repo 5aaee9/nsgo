@@ -1639,6 +1639,20 @@ func (s *surface) observe() {
 	}
 	on(apple.Global(gameControllerPath, "GCKeyboardDidConnectNotification"), refresh)
 	on(apple.Global(gameControllerPath, "GCKeyboardDidDisconnectNotification"), refresh)
+	if !onTV() && apple.Class("UIEditMenuInteraction") == 0 {
+		// Before iOS 16 UIMenuController has no per-interaction dismissal delegate; clear stale menu state once it hides.
+		on(apple.Global(uikitPath, "UIMenuControllerDidHideMenuNotification"), func(objc.ID) {
+			menu := objc.ID(apple.Class("UIMenuController")).Send(sel("sharedMenuController"))
+			if objc.Send[bool](menu, sel("isMenuVisible")) {
+				return
+			}
+			for _, v := range s.views {
+				if v != nil && v.input != nil && v.input.editMenuOpen() {
+					v.input.forgetEditMenu()
+				}
+			}
+		})
+	}
 }
 
 // uiWindow is the window the surface shows in, 0 while it is in none.
