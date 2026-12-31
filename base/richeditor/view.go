@@ -2190,9 +2190,20 @@ func (v *rv) bubbleMenu() core.Node {
 		})
 		// The keyboard moves the editor on the page, which its bounds tell once that is laid out.
 		moved := core.NewSignal(cx, 0)
+		alive := true
+		cx.Cleanup(func() { alive = false })
+		lastKB := core.Untracked(cx, cx.Env().KeyboardHeight)
 		cx.Effect(func() {
-			cx.Env().KeyboardHeight()
-			v.content.Measure(func(core.Bounds, core.Bounds, bool) { moved.Update(func(n int) int { return n + 1 }) })
+			kb := cx.Env().KeyboardHeight()
+			if kb == lastKB {
+				return
+			}
+			lastKB = kb
+			v.content.Measure(func(core.Bounds, core.Bounds, bool) {
+				if alive && stays() {
+					moved.Update(func(n int) int { return n + 1 })
+				}
+			})
 		})
 		return core.Overlay{Placement: placement, Offset: v.p.BubbleMenuOffset, Margin: 4, ClampRef: v.p.BubbleMenuClampRef, TestID: "rich-editor-bubble-menu",
 			Class: v.p.Classes.BubbleMenu, ClassFunc: func() string {
